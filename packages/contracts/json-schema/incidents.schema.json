@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://guardian.local/schemas/incidents.schema.json",
+  "title": "Guardian Incidents, Evidence Ledger & Self-Health Contracts",
+  "$defs": {
+    "IncidentStatus": {
+      "type": "string",
+      "enum": [
+        "detected",
+        "triaged",
+        "investigating",
+        "diagnosed",
+        "remediation_planned",
+        "verifying_candidate",
+        "awaiting_approval",
+        "applying",
+        "monitoring_recovery",
+        "resolved",
+        "rejected",
+        "suppressed",
+        "paused",
+        "escalated",
+        "failed",
+        "rolled_back"
+      ]
+    },
+    "IncidentSeverity": {
+      "type": "string",
+      "enum": ["low", "medium", "high", "critical"]
+    },
+    "EvidenceItemSummary": {
+      "type": "object",
+      "required": [
+        "id",
+        "project_id",
+        "source_type",
+        "origin",
+        "observed_at",
+        "redacted",
+        "integrity_sha256",
+        "content_text"
+      ]
+    },
+    "IncidentSummary": {
+      "type": "object",
+      "required": [
+        "id",
+        "project_id",
+        "fingerprint",
+        "title",
+        "status",
+        "severity",
+        "occurrence_count",
+        "first_seen_at",
+        "last_seen_at",
+        "resolved_at"
+      ]
+    },
+    "IncidentDetailResponse": {
+      "type": "object",
+      "required": ["incident", "evidence"]
+    },
+    "GuardianSelfHealth": {
+      "type": "object",
+      "required": [
+        "status",
+        "database_ok",
+        "active_projects",
+        "open_incidents",
+        "data_dir_mb",
+        "guardian_rss_mb",
+        "alerts"
+      ]
+    }
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://guardian.local/schemas/verification.schema.json",
+  "title": "Guardian Cached Sandbox & Strict Verification Contracts",
+  "$defs": {
+    "VerificationStatus": {
+      "type": "string",
+      "enum": ["passed", "failed", "incomplete", "timed_out", "denied", "paused"]
+    },
+    "SkippedTestRecord": {
+      "type": "object",
+      "required": ["name", "reason"]
+    },
+    "SandboxCacheInfo": {
+      "type": "object",
+      "required": [
+        "cache_id",
+        "project_id",
+        "stack_preset",
+        "lockfile_hash",
+        "image_tag",
+        "cache_hit",
+        "base_image"
+      ]
+    },
+    "VerificationRunRequest": {
+      "type": "object",
+      "required": []
+    },
+    "VerificationRunSummary": {
+      "type": "object",
+      "required": [
+        "id",
+        "project_id",
+        "incident_id",
+        "command",
+        "verification_depth",
+        "sandbox_cache_id",
+        "network_mode",
+        "status",
+        "exit_code",
+        "passed_count",
+        "failed_count",
+        "skipped_tests",
+        "duration_ms",
+        "patch_sha256",
+        "stdout_excerpt",
+        "stderr_excerpt",
+        "environment",
+        "created_at"
+      ]
+    }
+  }
+}

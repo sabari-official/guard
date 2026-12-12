@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://guardian.local/schemas/diagnosis.schema.json",
+  "title": "Guardian Deterministic Diagnosis & Controlled Reproduction Contracts",
+  "$defs": {
+    "DiagnosisSource": {
+      "type": "string",
+      "enum": ["deterministic", "ai"]
+    },
+    "HypothesisItem": {
+      "type": "object",
+      "required": ["title", "rationale", "likelihood", "evidence_refs"]
+    },
+    "ReproductionPlan": {
+      "type": "object",
+      "required": ["reproducible", "mode", "command", "rationale", "blocked_reason"]
+    },
+    "DiagnosisSummary": {
+      "type": "object",
+      "required": [
+        "id",
+        "incident_id",
+        "project_id",
+        "source",
+        "signature_id",
+        "what_broke",
+        "why",
+        "next_step",
+        "confidence",
+        "is_uncertain",
+        "missing_evidence",
+        "supporting_evidence_refs",
+        "contradicting_evidence_refs",
+        "hypotheses",
+        "reproduction_plan",
+        "created_at"
+      ]
+    },
+    "IncidentAnalyzeRequest": {
+      "type": "object",
+      "required": []
+    },
+    "IncidentTimelineResponse": {
+      "type": "object",
+      "required": ["incident", "observed_facts", "diagnoses"]
+    }
+  }
+}

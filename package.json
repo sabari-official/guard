@@ -1,0 +1,23 @@
+{
+  "name": "guardian-ai",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Guardian AI — Local-first software reliability, diagnosis, controlled repair and recovery platform",
+  "workspaces": [
+    "packages/shared-types",
+    "apps/desktop"
+  ],
+  "scripts": {
+    "dev:desktop": "npm --workspace @guardian/desktop run dev",
+    "build": "npm --workspace @guardian/shared-types run build && npm --workspace @guardian/desktop run build",
+    "lint": "npm --workspace @guardian/desktop run lint",
+    "format:check": "npm --workspace @guardian/desktop run format:check",
+    "format": "npm --workspace @guardian/desktop run format",
+    "typecheck": "npm --workspace @guardian/shared-types run typecheck && npm --workspace @guardian/desktop run typecheck",
+    "test": "npm --workspace @guardian/desktop run test"
+  },
+  "engines": {
+    "node": ">=22.0.0",
+    "npm": ">=10.0.0"
+  }
+}

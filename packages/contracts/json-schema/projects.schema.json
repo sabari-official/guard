@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://guardian.local/schemas/projects.schema.json",
+  "title": "Guardian Project Registry, Controls & Dashboard Contracts",
+  "$defs": {
+    "ProjectStatus": {
+      "type": "string",
+      "enum": ["active", "paused", "archived"]
+    },
+    "StackPreset": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "python-fastapi",
+        "node-react-vite",
+        "fullstack",
+        "docker-compose",
+        "custom"
+      ]
+    },
+    "ProjectModes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "monitoring_only": { "type": "boolean" },
+        "ai_diagnosis": { "type": "boolean" },
+        "fix_in_sandbox": { "type": "boolean" },
+        "allow_safe_restart": { "type": "boolean" }
+      }
+    },
+    "ProjectSummary": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "root_path",
+        "status",
+        "stack_preset",
+        "ignored_paths",
+        "protected_core_files",
+        "discovery",
+        "modes",
+        "mcp_enabled",
+        "enabled_monitor_count",
+        "last_discovered_at",
+        "created_at",
+        "updated_at"
+      ]
+    },
+    "ProjectControls": {
+      "type": "object",
+      "required": ["project_id", "updated_at"]
+    },
+    "CommonDashboardSummary": {
+      "type": "object",
+      "required": [
+        "total_projects",
+        "active_projects",
+        "paused_projects",
+        "sandbox_enabled_projects",
+        "mcp_enabled_projects",
+        "projects"
+      ]
+    },
+    "ProjectDashboardSummary": {
+      "type": "object",
+      "required": [
+        "project",
+        "controls",
+        "latest_snapshot_id",
+        "latest_snapshot_at"
+      ]
+    }
+  }
+}

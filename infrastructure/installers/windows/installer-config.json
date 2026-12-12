@@ -1,0 +1,15 @@
+{
+  "productName": "Guardian AI",
+  "identifier": "local.guardian.desktop",
+  "distributionModel": "solo-local-windows",
+  "cloudControlPlane": false,
+  "installModes": ["nsis-currentUser", "msi", "portable-zip"],
+  "bundledExecutables": [
+    "guardian-desktop.exe",
+    "guardian-backend.exe",
+    "guardian.exe",
+    "guardian-mcp.exe"
+  ],
+  "userDataDirectory": "%LOCALAPPDATA%\\GuardianAI\\guardian-ai",
+  "preUpgradeBackupCommand": "guardian backup --data-dir \"%LOCALAPPDATA%\\GuardianAI\\guardian-ai\" --output guardian-pre-upgrade.zip"
+}

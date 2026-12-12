@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://guardian.local/schemas/ai.schema.json",
+  "title": "Guardian Free-Only AI Provider & Orchestrator Contracts",
+  "$defs": {
+    "ProviderName": {
+      "type": "string",
+      "enum": ["gemini", "groq", "openrouter", "cloudflare"]
+    },
+    "AgentRole": {
+      "type": "string",
+      "enum": ["triage", "diagnosis", "repair", "verification"]
+    },
+    "AgentTopology": {
+      "type": "string",
+      "enum": ["four_role_sequential", "single_agent_baseline"]
+    },
+    "ProviderStatusItem": {
+      "type": "object",
+      "required": [
+        "provider",
+        "model_id",
+        "tier",
+        "has_credential",
+        "billing_verified_zero",
+        "eligible",
+        "reason"
+      ]
+    },
+    "ProvidersStatusResponse": {
+      "type": "object",
+      "required": ["ai_enabled", "paid_providers_allowed", "providers"]
+    },
+    "ProviderKeyUpdateRequest": {
+      "type": "object",
+      "required": ["provider", "api_key"]
+    },
+    "ProviderUsageSummary": {
+      "type": "object",
+      "required": [
+        "id",
+        "project_id",
+        "incident_id",
+        "provider_name",
+        "model_id",
+        "outcome",
+        "billing_verified_zero",
+        "latency_ms",
+        "created_at"
+      ]
+    },
+    "AgentRoleOutput": {
+      "type": "object",
+      "required": [
+        "task_id",
+        "incident_id",
+        "role",
+        "summary",
+        "claims",
+        "evidence_refs",
+        "alternatives",
+        "confidence",
+        "recommended_next_step",
+        "limitations"
+      ]
+    },
+    "OrchestrationRunSummary": {
+      "type": "object",
+      "required": [
+        "id",
+        "incident_id",
+        "project_id",
+        "topology",
+        "status",
+        "provider_name",
+        "model_id",
+        "roles_executed",
+        "steps",
+        "diagnosis_id",
+        "queued_reason",
+        "latency_ms",
+        "created_at"
+      ]
+    },
+    "OrchestrateIncidentRequest": {
+      "type": "object",
+      "required": []
+    }
+  }
+}

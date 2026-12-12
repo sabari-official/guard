@@ -1,0 +1,55 @@
+name: Guardian AI Windows Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-package-windows:
+    name: Verify & Package Single-Download Windows Installer
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Set up Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Python packages & PyInstaller
+        run: |
+          python -m venv apps/backend/.venv
+          apps/backend/.venv/Scripts/python.exe -m pip install --upgrade pip
+          apps/backend/.venv/Scripts/python.exe -m pip install -e "apps/backend[dev]" -e "apps/guardian-cli[dev]" -e "apps/mcp-server[dev]" pyinstaller
+
+      - name: Install Node workspace dependencies
+        run: npm ci
+
+      - name: Run full verification gate (including golden corpus E2E)
+        shell: powershell
+        run: .\scripts\testing\run-all-tests.ps1
+
+      - name: Build single-download Windows installer & SHA-256 checksums
+        shell: powershell
+        run: .\scripts\packaging\build-windows.ps1
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: guardian-ai-windows-installer
+          path: artifacts/release/*

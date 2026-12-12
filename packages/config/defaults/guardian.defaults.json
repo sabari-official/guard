@@ -1,0 +1,11 @@
+{
+  "app_name": "Guardian AI",
+  "app_version": "0.1.0",
+  "host": "127.0.0.1",
+  "port": 8765,
+  "log_level": "INFO",
+  "log_format": "json",
+  "log_redact_secrets": true,
+  "ai_enabled": false,
+  "paid_providers_allowed": false
+}

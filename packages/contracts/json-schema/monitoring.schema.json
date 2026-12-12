@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://guardian.local/schemas/monitoring.schema.json",
+  "title": "Guardian Monitoring & Host Resource Budget Contracts",
+  "$defs": {
+    "ResourceStatus": {
+      "type": "string",
+      "enum": ["healthy", "degraded", "sleeping", "stale", "error"]
+    },
+    "ObservationSeverity": {
+      "type": "string",
+      "enum": ["info", "warning", "error", "critical"]
+    },
+    "HostResourceBudget": {
+      "type": "object",
+      "required": [
+        "cpu_percent",
+        "ram_percent",
+        "ram_available_mb",
+        "battery_percent",
+        "power_plugged",
+        "guardian_rss_mb",
+        "sandbox_paused",
+        "pause_reason"
+      ]
+    },
+    "MonitoredResourceSummary": {
+      "type": "object",
+      "required": ["id", "project_id", "resource_type", "target", "status", "last_checked_at"]
+    },
+    "ObservationSummary": {
+      "type": "object",
+      "required": ["id", "project_id", "collector", "severity", "signal_key", "summary", "observed_at"]
+    },
+    "MonitoringCheckResponse": {
+      "type": "object",
+      "required": ["project_id", "slept", "recommended_interval_sec", "resources", "observations"]
+    }
+  }
+}

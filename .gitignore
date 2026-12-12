@@ -1,0 +1,62 @@
+# Environments & secrets (never commit real secrets or local env files)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node / Frontend
+node_modules/
+npm-debug.log*
+.vite/
+coverage/
+apps/desktop/dist/
+packages/*/dist/
+
+# Rust / Tauri
+target/
+.cargo-target/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/binaries/*
+!apps/desktop/src-tauri/binaries/.gitkeep
+
+# Local SQLite databases & runtime artifacts
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+logs/
+*.log
+artifacts/test-reports/
+artifacts/benchmarks/
+artifacts/diagnostics/
+.guardian/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json

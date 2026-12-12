@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://guardian.local/schemas/integrations.schema.json",
+  "title": "Guardian Opt-In MCP Gateway & IDE Config Contracts",
+  "$defs": {
+    "IdeClientId": {
+      "type": "string",
+      "enum": ["vscode", "cursor", "antigravity", "claude-code", "opencode"]
+    },
+    "McpToolScope": {
+      "type": "string",
+      "enum": ["health", "incidents", "evidence", "diagnosis", "pending_diffs"]
+    },
+    "IdeClientInfo": {
+      "type": "object",
+      "required": ["client_id", "display_name", "transport", "config_path_hint", "supported"]
+    },
+    "McpToolInvokeRequest": {
+      "type": "object",
+      "required": ["project_id", "tool_name"]
+    },
+    "McpToolInvokeResponse": {
+      "type": "object",
+      "required": ["tool_name", "project_id", "scope_used", "data"]
+    },
+    "IdeConfigSnippetResponse": {
+      "type": "object",
+      "required": [
+        "project_id",
+        "client_id",
+        "display_name",
+        "config_path_hint",
+        "mcp_enabled_for_project",
+        "enabled_scopes",
+        "config_json"
+      ]
+    }
+  }
+}

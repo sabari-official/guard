@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://guardian.local/schemas/repairs.schema.json",
+  "title": "Guardian Controlled Repair, Auto-Rebase, Approval & Local Git Versioning Contracts",
+  "$defs": {
+    "RiskClass": {
+      "type": "string",
+      "enum": ["low", "medium", "high", "unknown"]
+    },
+    "RepairStatus": {
+      "type": "string",
+      "enum": [
+        "planned",
+        "verifying_candidate",
+        "awaiting_approval",
+        "recommend_only",
+        "rebased",
+        "rebase_conflict",
+        "approved",
+        "applied",
+        "rejected",
+        "rolled_back",
+        "failed"
+      ]
+    },
+    "PatchArtifactSummary": {
+      "type": "object",
+      "required": [
+        "id",
+        "repair_id",
+        "patch_sha256",
+        "diff_text",
+        "affected_files",
+        "rebase_count",
+        "parent_patch_sha256",
+        "created_at"
+      ]
+    },
+    "RepairPlanSummary": {
+      "type": "object",
+      "required": [
+        "id",
+        "project_id",
+        "incident_id",
+        "diagnosis_id",
+        "status",
+        "risk_class",
+        "rationale",
+        "evidence_refs",
+        "affected_files",
+        "files_changed",
+        "lines_changed",
+        "baseline_fingerprint_sha256",
+        "latest_verification_run_id",
+        "rollback_plan",
+        "created_at",
+        "updated_at"
+      ]
+    },
+    "ApprovalRecordSummary": {
+      "type": "object",
+      "required": [
+        "id",
+        "repair_id",
+        "project_id",
+        "patch_sha256",
+        "baseline_fingerprint_sha256",
+        "verification_run_id",
+        "versioning_mode",
+        "decision",
+        "actor",
+        "reason",
+        "created_at"
+      ]
+    },
+    "RecoveryPointSummary": {
+      "type": "object",
+      "required": [
+        "id",
+        "repair_id",
+        "project_id",
+        "pre_apply_git_commit",
+        "pre_apply_git_branch",
+        "status",
+        "created_at"
+      ]
+    },
+    "VersionRecordSummary": {
+      "type": "object",
+      "required": [
+        "id",
+        "project_id",
+        "repair_id",
+        "approval_id",
+        "recovery_point_id",
+        "versioning_mode",
+        "git_commit_sha",
+        "git_branch",
+        "git_tag",
+        "pushed_to_remote",
+        "created_at"
+      ]
+    },
+    "CreateRepairPackageRequest": {
+      "type": "object",
+      "required": ["incident_id", "rationale", "diff_text"]
+    },
+    "ApproveRepairRequest": {
+      "type": "object",
+      "required": ["patch_sha256"]
+    },
+    "RepairDetailResponse": {
+      "type": "object",
+      "required": [
+        "repair",
+        "latest_patch",
+        "verification_run",
+        "approvals",
+        "recovery_points"
+      ]
+    },
+    "RebaseResultSummary": {
+      "type": "object",
+      "required": ["rebased", "conflict", "new_patch_sha256", "verification_status", "message"]
+    }
+  }
+}

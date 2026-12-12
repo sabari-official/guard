@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://guardian.local/schemas/analytics.schema.json",
+  "title": "Guardian Knowledge Search, Operational Analytics & Diagnostic Export Contracts",
+  "$defs": {
+    "SignatureCountItem": {
+      "type": "object",
+      "required": ["signature_id", "count"]
+    },
+    "KnowledgeEntrySummary": {
+      "type": "object",
+      "required": [
+        "incident_id",
+        "project_id",
+        "fingerprint",
+        "title",
+        "signature_id",
+        "resolution_summary",
+        "status",
+        "occurrence_count",
+        "verified_repair_id",
+        "last_seen_at",
+        "resolved_at"
+      ]
+    },
+    "OperationalMetricsSummary": {
+      "type": "object",
+      "required": [
+        "scope",
+        "project_id",
+        "total_incidents",
+        "resolved_incidents",
+        "open_incidents",
+        "total_repairs",
+        "applied_repairs",
+        "rolled_back_repairs",
+        "rejected_repairs",
+        "patch_acceptance_rate",
+        "verification_runs_total",
+        "verification_runs_passed",
+        "verification_pass_rate",
+        "ai_calls_succeeded",
+        "ai_calls_blocked_or_queued",
+        "billing_verified_zero",
+        "top_recurring_signatures"
+      ]
+    },
+    "DiagnosticBundleExportResponse": {
+      "type": "object",
+      "required": [
+        "bundle_id",
+        "project_id",
+        "bundle_path",
+        "files_included",
+        "total_bytes",
+        "secrets_redacted",
+        "created_at"
+      ]
+    },
+    "RetentionPruneRequest": {
+      "type": "object",
+      "required": []
+    },
+    "RetentionPruneResponse": {
+      "type": "object",
+      "required": [
+        "project_id",
+        "deleted_observations",
+        "deleted_resolved_incidents",
+        "deleted_verification_runs",
+        "cutoff_iso"
+      ]
+    }
+  }
+}
