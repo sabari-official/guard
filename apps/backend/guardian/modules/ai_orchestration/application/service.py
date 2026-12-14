@@ -24,7 +24,8 @@ from guardian.ai.schemas import (
 )
 from guardian.ai.structured_output.validator import StructuredOutputValidator
 from guardian.core.config import GuardianSettings
-from guardian.core.exceptions import ConflictError
+from guardian.core.exceptions import ConflictError, GuardianError
+from guardian.core.redaction import redact_text
 from guardian.infrastructure.database.models import AgentRunRecord, AuditEvent
 from guardian.infrastructure.encryption.credential_store import SecretStore
 from guardian.modules.diagnosis.application.schemas import DiagnosisSummary, HypothesisItem
@@ -35,7 +36,13 @@ from guardian.modules.incidents.application.schemas import IncidentTransitionReq
 from guardian.modules.incidents.application.service import IncidentService
 from guardian.modules.incidents.domain.state_machine import IncidentStatus
 from guardian.modules.projects.application.service import ProjectService
+from guardian.modules.repair_planning.application.schemas import (
+    CreateRepairPackageRequest,
+    RiskClass,
+)
+from guardian.modules.repair_planning.application.service import RepairPlanningService
 from guardian.modules.reproduction.application.planner import ReproductionPlanner
+from guardian.modules.sandbox.infrastructure.backends import SandboxBackend
 
 
 def _to_run_summary(record: AgentRunRecord) -> OrchestrationRunSummary:
@@ -68,9 +75,11 @@ class AiOrchestrationService:
         settings: GuardianSettings,
         secret_store: SecretStore,
         provider_client: FreeProviderClient | None = None,
+        sandbox_backend: SandboxBackend | None = None,
     ) -> None:
         self._session = session
         self._settings = settings
+        self._sandbox_backend = sandbox_backend
         self._quotas = QuotaService(session)
         self._router = FreeProviderRouter(
             settings=settings,
@@ -92,6 +101,7 @@ class AiOrchestrationService:
         *,
         topology: AgentTopology = "four_role_sequential",
         bypass_deterministic: bool = False,
+        auto_create_repair: bool = True,
         correlation_id: str = "-",
     ) -> OrchestrationRunSummary:
         """Run bounded AI diagnosis pipeline after deterministic & policy checks."""
@@ -261,6 +271,42 @@ class AiOrchestrationService:
             correlation_id=correlation_id,
         )
 
+        generated_repair_id: str | None = None
+        generated_repair_status: str | None = None
+        generated_repair_error: str | None = None
+
+        repair_step = next((s for s in reversed(executed_steps) if s.role == "repair"), None)
+        if (
+            auto_create_repair
+            and controls.modes.fix_in_sandbox
+            and not controls.modes.monitoring_only
+            and repair_step is not None
+            and repair_step.proposed_diff
+        ):
+            risk_class: RiskClass = repair_step.risk_hint or "low"
+            try:
+                created_repair = RepairPlanningService(
+                    self._session,
+                    settings=self._settings,
+                    sandbox_backend=self._sandbox_backend,
+                ).create_repair_package(
+                    project.id,
+                    CreateRepairPackageRequest(
+                        incident_id=incident_id,
+                        diagnosis_id=diag_record.id,
+                        rationale=repair_step.summary[:480] or "AI-proposed candidate repair",
+                        risk_class=risk_class,
+                        diff_text=repair_step.proposed_diff,
+                        evidence_refs=repair_step.evidence_refs,
+                        run_sandbox_verification=True,
+                    ),
+                    correlation_id=correlation_id,
+                )
+                generated_repair_id = created_repair.repair.id
+                generated_repair_status = created_repair.repair.status
+            except GuardianError as exc:
+                generated_repair_error = redact_text(exc.message)
+
         refreshed = self._incidents.get_incident_detail(incident_id).incident
         if refreshed.status == "investigating" and not is_uncertain:
             self._advance_status(
@@ -271,7 +317,7 @@ class AiOrchestrationService:
                 correlation_id=correlation_id,
             )
 
-        return self._save_run(
+        summary = self._save_run(
             incident_id=incident_id,
             project_id=project.id,
             topology=topology,
@@ -283,6 +329,13 @@ class AiOrchestrationService:
             steps=executed_steps,
             latency_ms=max(1, int((time.perf_counter() - started) * 1000)),
             correlation_id=correlation_id,
+        )
+        return summary.model_copy(
+            update={
+                "generated_repair_id": generated_repair_id,
+                "generated_repair_status": generated_repair_status,
+                "generated_repair_error": generated_repair_error,
+            }
         )
 
     def _advance_status(

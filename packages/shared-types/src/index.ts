@@ -53,6 +53,7 @@ export interface AppPreferences {
   default_log_retention_days: number;
   pause_sandbox_on_battery: boolean;
   battery_pause_threshold_pct: number;
+  ai_enabled: boolean;
 }
 
 export type AppPreferencesUpdate = Partial<AppPreferences>;
@@ -414,6 +415,15 @@ export interface ProvidersStatusResponse {
   providers: ProviderStatusItem[];
 }
 
+export interface ProviderHarnessTestResponse {
+  provider: ProviderName;
+  model_id: string;
+  ok: boolean;
+  latency_ms: number;
+  message: string;
+  billing_verified_zero: boolean;
+}
+
 export interface ProviderKeyUpdateRequest {
   provider: ProviderName;
   api_key: string;
@@ -442,6 +452,9 @@ export interface AgentRoleOutput {
   confidence: number;
   recommended_next_step: string;
   limitations: string[];
+  proposed_diff?: string | null;
+  risk_hint?: RiskClass | null;
+  target_files?: string[];
 }
 
 export interface OrchestrationRunSummary {
@@ -458,11 +471,15 @@ export interface OrchestrationRunSummary {
   queued_reason: string | null;
   latency_ms: number;
   created_at: string;
+  generated_repair_id?: string | null;
+  generated_repair_status?: string | null;
+  generated_repair_error?: string | null;
 }
 
 export interface OrchestrateIncidentRequest {
   topology?: AgentTopology;
   bypass_deterministic?: boolean;
+  auto_create_repair?: boolean;
 }
 
 export type VerificationStatus =
@@ -486,6 +503,26 @@ export interface SandboxCacheInfo {
   image_tag: string;
   cache_hit: boolean;
   base_image: string;
+}
+
+export interface DockerEnvironmentStatus {
+  docker_cli_found: boolean;
+  docker_binary_path: string | null;
+  docker_version: string | null;
+  daemon_running: boolean;
+  server_version: string | null;
+  daemon_error: string | null;
+  internal_network_ready: boolean;
+  ready_for_containers: boolean;
+  remediation_hint: string | null;
+}
+
+export interface SandboxPrepareResponse {
+  cache: SandboxCacheInfo;
+  docker_status: DockerEnvironmentStatus;
+  image_built_on_daemon: boolean;
+  network_prepared: boolean;
+  build_log_excerpt: string;
 }
 
 export interface VerificationRunRequest {

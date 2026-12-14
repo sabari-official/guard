@@ -9,9 +9,10 @@ from guardian.ai.adapters.clients import FreeProviderClient
 from guardian.ai.schemas import OrchestrateIncidentRequest, OrchestrationRunSummary
 from guardian.api.dependencies import (
     get_db_session,
+    get_effective_settings,
     get_provider_client,
+    get_sandbox_backend,
     get_secret_store,
-    get_settings,
     require_ipc_auth,
 )
 from guardian.core.config import GuardianSettings
@@ -31,6 +32,7 @@ from guardian.modules.incidents.application.schemas import (
     IncidentTransitionRequest,
 )
 from guardian.modules.incidents.application.service import IncidentService
+from guardian.modules.sandbox.infrastructure.backends import SandboxBackend
 
 router = APIRouter(
     prefix="/incidents",
@@ -145,16 +147,17 @@ async def get_incident_timeline(
 @router.post(
     "/{incident_id}/orchestrate",
     response_model=OrchestrationRunSummary,
-    summary="Run bounded free-only AI orchestration pipeline after deterministic checks",
+    summary="Run bounded free-only AI orchestration pipeline and optional sandbox repair staging",
 )
 async def orchestrate_incident(
     incident_id: str,
     request: Request,
     payload: OrchestrateIncidentRequest | None = None,
     session: Session = Depends(get_db_session),  # noqa: B008
-    settings: GuardianSettings = Depends(get_settings),  # noqa: B008
+    settings: GuardianSettings = Depends(get_effective_settings),  # noqa: B008
     secret_store: SecretStore = Depends(get_secret_store),  # noqa: B008
     provider_client: FreeProviderClient | None = Depends(get_provider_client),  # noqa: B008
+    sandbox_backend: SandboxBackend = Depends(get_sandbox_backend),  # noqa: B008
 ) -> OrchestrationRunSummary:
     req = payload or OrchestrateIncidentRequest()
     return AiOrchestrationService(
@@ -162,9 +165,11 @@ async def orchestrate_incident(
         settings=settings,
         secret_store=secret_store,
         provider_client=provider_client,
+        sandbox_backend=sandbox_backend,
     ).orchestrate_incident(
         incident_id,
         topology=req.topology,
         bypass_deterministic=req.bypass_deterministic,
+        auto_create_repair=req.auto_create_repair,
         correlation_id=_cid(request),
     )

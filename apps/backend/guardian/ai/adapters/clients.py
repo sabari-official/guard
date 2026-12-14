@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 import time
 from dataclasses import dataclass
 from typing import Protocol, cast
@@ -57,11 +59,13 @@ class HttpxFreeProviderClient:
             )
 
         started = time.perf_counter()
-        headers, body = self._build_request(route, system_prompt, user_prompt, api_key)
+        endpoint_url, headers, body = self._build_request(
+            route, system_prompt, user_prompt, api_key
+        )
 
         try:
             with httpx.Client(timeout=timeout_sec) as client:
-                response = client.post(route.endpoint_url, headers=headers, json=body)
+                response = client.post(endpoint_url, headers=headers, json=body)
         except httpx.HTTPError as exc:
             raise ProviderUnavailableError(
                 f"Provider '{route.provider}' request error: {redact_text(str(exc))}",
@@ -100,9 +104,10 @@ class HttpxFreeProviderClient:
         system_prompt: str,
         user_prompt: str,
         api_key: str,
-    ) -> tuple[dict[str, str], dict[str, object]]:
+    ) -> tuple[str, dict[str, str], dict[str, object]]:
         if route.provider == "gemini":
             return (
+                route.endpoint_url,
                 {"Content-Type": "application/json", "x-goog-api-key": api_key},
                 {
                     "systemInstruction": {"parts": [{"text": system_prompt}]},
@@ -112,8 +117,21 @@ class HttpxFreeProviderClient:
             )
 
         if route.provider == "cloudflare":
+            account_id = os.environ.get("GUARDIAN_CLOUDFLARE_ACCOUNT_ID", "").strip()
+            token = api_key
+            if ":" in api_key:
+                raw_acct, raw_tok = api_key.split(":", 1)
+                if raw_acct.strip() and raw_tok.strip():
+                    account_id = raw_acct.strip()
+                    token = raw_tok.strip()
+            endpoint_url = (
+                f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{route.model_id}"
+                if account_id
+                else route.endpoint_url
+            )
             return (
-                {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
+                endpoint_url,
+                {"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
                 {
                     "messages": [
                         {"role": "system", "content": system_prompt},
@@ -122,19 +140,21 @@ class HttpxFreeProviderClient:
                 },
             )
 
-        # Groq & OpenRouter OpenAI-compatible schema.
         headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
-        return (
-            headers,
-            {
-                "model": route.model_id,
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                "temperature": 0.1,
-            },
-        )
+        payload: dict[str, object] = {
+            "model": route.model_id,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "temperature": 0.1,
+        }
+        if route.provider == "groq":
+            payload["response_format"] = {"type": "json_object"}
+        if route.provider == "openrouter":
+            headers["HTTP-Referer"] = "https://guardian.local"
+            headers["X-Title"] = "Guardian AI"
+        return (route.endpoint_url, headers, payload)
 
     @staticmethod
     def _extract_response(
@@ -148,11 +168,25 @@ class HttpxFreeProviderClient:
             content = cast(dict[str, object], candidates[0].get("content") or {})
             parts = cast(list[dict[str, object]], content.get("parts") or [])
             text = str(parts[0].get("text") or "") if parts else ""
-            return text, 0, 0
+            usage_meta = cast(dict[str, object], data.get("usageMetadata") or {})
+            return (
+                text,
+                int(cast(int, usage_meta.get("promptTokenCount") or 0)),
+                int(cast(int, usage_meta.get("candidatesTokenCount") or 0)),
+            )
 
         if route.provider == "cloudflare":
             result = cast(dict[str, object], data.get("result") or {})
-            return str(result.get("response") or ""), 0, 0
+            raw_resp = result.get("response")
+            text = (
+                json.dumps(raw_resp) if isinstance(raw_resp, (dict, list)) else str(raw_resp or "")
+            )
+            cf_usage = cast(dict[str, object], result.get("usage") or {})
+            return (
+                text,
+                int(cast(int, cf_usage.get("prompt_tokens") or 0)),
+                int(cast(int, cf_usage.get("completion_tokens") or 0)),
+            )
 
         choices = cast(list[dict[str, object]], data.get("choices") or [])
         if not choices:

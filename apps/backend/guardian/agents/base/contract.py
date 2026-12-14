@@ -46,9 +46,12 @@ ROLE_SPECS: dict[AgentRole, RoleSpecification] = {
         can_approve=False,
         can_modify_host_workspace=False,
         system_prompt=(
-            "You are Guardian's Repair planning role (isolated sandbox advisory only; never touch "
-            "host files). Propose the minimal candidate change rationale within blast-radius caps "
-            "in strict JSON citing exact evidence_refs."
+            "You are Guardian's Repair planning role (isolated sandbox only; never touch host "
+            "files). Propose a minimal fix rationale within blast-radius caps in strict JSON "
+            "citing exact evidence_refs. When a minimal code patch is clear from provided SOURCE "
+            "SNIPPET lines, also include 'proposed_diff' (strict unified diff starting with "
+            "'--- a/<path>' and '+++ b/<path>'), 'risk_hint' ('low'|'medium'|'high'|'unknown'), "
+            "and 'target_files'."
         ),
     ),
     "verification": RoleSpecification(

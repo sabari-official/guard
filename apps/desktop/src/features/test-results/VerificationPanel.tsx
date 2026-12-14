@@ -1,15 +1,21 @@
 import { type ReactElement, useState } from "react";
 import type {
+  DockerEnvironmentStatus,
   ProjectControls,
   SandboxCacheInfo,
+  SandboxPrepareResponse,
   VerificationRunSummary,
 } from "@guardian/shared-types";
 
 interface VerificationPanelProps {
   controls: ProjectControls;
+  dockerStatus: DockerEnvironmentStatus | null;
   sandboxCache: SandboxCacheInfo | null;
   verifications: VerificationRunSummary[];
   saving: boolean;
+  onRefreshDocker: () => Promise<void>;
+  onPrepareSandbox: () => Promise<SandboxPrepareResponse>;
+  onRunHarnessSmokeTest: () => Promise<VerificationRunSummary>;
   onRunVerification: (command: string | null) => Promise<void>;
 }
 
@@ -21,13 +27,18 @@ function statusBadgeClass(status: VerificationRunSummary["status"]): string {
 
 export function VerificationPanel({
   controls,
+  dockerStatus,
   sandboxCache,
   verifications,
   saving,
+  onRefreshDocker,
+  onPrepareSandbox,
+  onRunHarnessSmokeTest,
   onRunVerification,
 }: VerificationPanelProps): ReactElement {
   const allowedCommands = controls.sandbox.allowed_commands;
   const [selectedCommand, setSelectedCommand] = useState<string>(allowedCommands[0] ?? "");
+  const [lastPrepare, setLastPrepare] = useState<SandboxPrepareResponse | null>(null);
   const effectiveCommand =
     selectedCommand && allowedCommands.includes(selectedCommand)
       ? selectedCommand
@@ -41,7 +52,7 @@ export function VerificationPanel({
       <div className="status-card" aria-label="Cached Sandbox Environment">
         <div className="status-row">
           <div>
-            <h3>Isolated Sandbox &amp; Cached Environment</h3>
+            <h3>Isolated Sandbox &amp; Docker Container Harness</h3>
             <p className="subtitle">
               Single low-priority queue (`max 1`) · Network:{" "}
               <strong>{controls.sandbox.network_mode}</strong> · Strict Gate:{" "}
@@ -52,6 +63,61 @@ export function VerificationPanel({
             {canRun ? "Sandbox Ready" : "Read-Only / Gated"}
           </span>
         </div>
+
+        {dockerStatus && (
+          <div className="status-row">
+            <div>
+              <strong>Docker Engine:</strong>{" "}
+              <span className={`badge ${dockerStatus.ready_for_containers ? "ok" : "warn"}`}>
+                {dockerStatus.ready_for_containers
+                  ? `Connected (v${dockerStatus.server_version ?? "ready"})`
+                  : dockerStatus.docker_cli_found
+                    ? "Daemon Stopped"
+                    : "CLI Missing"}
+              </span>{" "}
+              <span className="badge">
+                Internal Net: {dockerStatus.internal_network_ready ? "Ready" : "Not Created"}
+              </span>
+              {dockerStatus.remediation_hint && (
+                <div className="subtitle">{dockerStatus.remediation_hint}</div>
+              )}
+            </div>
+            <div className="inline-form">
+              <button type="button" disabled={saving} onClick={() => void onRefreshDocker()}>
+                Re-check Docker
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  void onPrepareSandbox().then(setLastPrepare);
+                }}
+              >
+                Prepare Docker Image
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  void onRunHarnessSmokeTest();
+                }}
+              >
+                Run Container Smoke Test
+              </button>
+            </div>
+          </div>
+        )}
+
+        {lastPrepare && (
+          <div className="status-row">
+            <div>
+              <span className={`badge ${lastPrepare.image_built_on_daemon ? "ok" : "warn"}`}>
+                {lastPrepare.image_built_on_daemon ? "DOCKER IMAGE READY" : "PREPARE INCOMPLETE"}
+              </span>
+              <pre>{lastPrepare.build_log_excerpt}</pre>
+            </div>
+          </div>
+        )}
 
         {sandboxCache && (
           <div className="status-row">

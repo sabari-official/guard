@@ -44,6 +44,23 @@ class StructuredOutputValidator:
         if not isinstance(payload, dict):
             raise ConflictError(f"Agent '{role}' response must be a JSON object.")
 
+        raw_diff = payload.get("proposed_diff")
+        proposed_diff = (
+            redact_text(str(raw_diff)) if isinstance(raw_diff, str) and raw_diff.strip() else None
+        )
+        raw_risk = payload.get("risk_hint")
+        risk_hint = (
+            str(raw_risk)
+            if isinstance(raw_risk, str) and raw_risk in {"low", "medium", "high", "unknown"}
+            else None
+        )
+        raw_targets = payload.get("target_files")
+        target_files = (
+            [redact_text(str(item)) for item in raw_targets if str(item).strip()]
+            if isinstance(raw_targets, list)
+            else []
+        )
+
         normalized: dict[str, object] = {
             "task_id": str(payload.get("task_id") or uuid.uuid4()),
             "incident_id": incident_id,
@@ -55,6 +72,9 @@ class StructuredOutputValidator:
             "confidence": payload.get("confidence", 0.5),
             "recommended_next_step": redact_text(str(payload.get("recommended_next_step") or "")),
             "limitations": [redact_text(str(lim)) for lim in (payload.get("limitations") or [])],
+            "proposed_diff": proposed_diff,
+            "risk_hint": risk_hint,
+            "target_files": target_files,
         }
 
         try:

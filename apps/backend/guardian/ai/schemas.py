@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 ProviderName = Literal["gemini", "groq", "openrouter", "cloudflare"]
 AgentRole = Literal["triage", "diagnosis", "repair", "verification"]
 AgentTopology = Literal["four_role_sequential", "single_agent_baseline"]
+RepairRiskHint = Literal["low", "medium", "high", "unknown"]
 
 
 class ProviderStatusItem(BaseModel):
@@ -30,6 +31,17 @@ class ProvidersStatusResponse(BaseModel):
     ai_enabled: bool
     paid_providers_allowed: bool
     providers: list[ProviderStatusItem]
+
+
+class ProviderHarnessTestResponse(BaseModel):
+    """Non-secret connectivity test result for a configured ₹0 provider key."""
+
+    provider: ProviderName
+    model_id: str
+    ok: bool
+    latency_ms: int
+    message: str
+    billing_verified_zero: bool
 
 
 class ProviderKeyUpdateRequest(BaseModel):
@@ -76,6 +88,9 @@ class AgentRoleOutput(BaseModel):
     confidence: float = Field(ge=0.0, le=1.0)
     recommended_next_step: str
     limitations: list[str]
+    proposed_diff: str | None = None
+    risk_hint: RepairRiskHint | None = None
+    target_files: list[str] = Field(default_factory=list)
 
 
 class OrchestrationRunSummary(BaseModel):
@@ -94,6 +109,9 @@ class OrchestrationRunSummary(BaseModel):
     queued_reason: str | None
     latency_ms: int
     created_at: datetime
+    generated_repair_id: str | None = None
+    generated_repair_status: str | None = None
+    generated_repair_error: str | None = None
 
 
 class OrchestrateIncidentRequest(BaseModel):
@@ -103,3 +121,4 @@ class OrchestrateIncidentRequest(BaseModel):
 
     topology: AgentTopology = "four_role_sequential"
     bypass_deterministic: bool = False
+    auto_create_repair: bool = True

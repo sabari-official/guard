@@ -19,9 +19,20 @@ def build_role_user_prompt(
 ) -> str:
     """Build bounded user prompt including allowed evidence IDs and prior role summaries."""
     prior_payload = [
-        {"role": step.role, "summary": step.summary, "confidence": step.confidence}
+        {
+            "role": step.role,
+            "summary": step.summary,
+            "confidence": step.confidence,
+            **({"target_files": step.target_files} if step.target_files else {}),
+        }
         for step in prior_steps
     ]
+    repair_keys = (
+        " Also optionally include keys: proposed_diff (unified diff string or null), "
+        "risk_hint ('low'|'medium'|'high'|'unknown'), target_files (list of relative paths)."
+        if role == "repair"
+        else ""
+    )
     return (
         f"Role: {role}\n"
         f"Incident ID: {context.incident_id}\n"
@@ -30,7 +41,8 @@ def build_role_user_prompt(
         "Redacted Observations:\n"
         f"{context.prompt_text}\n\n"
         "Respond with one JSON object containing keys: task_id, incident_id, role, summary, "
-        "claims, evidence_refs, alternatives, confidence, recommended_next_step, limitations."
+        f"claims, evidence_refs, alternatives, confidence, recommended_next_step, limitations."
+        f"{repair_keys}"
     )
 
 

@@ -21,6 +21,7 @@ class AppPreferences(BaseModel):
     default_log_retention_days: int = Field(default=14, ge=1, le=365)
     pause_sandbox_on_battery: bool = True
     battery_pause_threshold_pct: int = Field(default=25, ge=5, le=90)
+    ai_enabled: bool = False
 
 
 class AppPreferencesUpdate(BaseModel):
@@ -35,3 +36,4 @@ class AppPreferencesUpdate(BaseModel):
     default_log_retention_days: int | None = Field(default=None, ge=1, le=365)
     pause_sandbox_on_battery: bool | None = None
     battery_pause_threshold_pct: int | None = Field(default=None, ge=5, le=90)
+    ai_enabled: bool | None = None

@@ -1,6 +1,7 @@
 import { type KeyboardEvent, type ReactElement, useEffect, useState } from "react";
 import type {
   DiagnosticBundleExportResponse,
+  DockerEnvironmentStatus,
   IdeClientId,
   IdeConfigSnippetResponse,
   IncidentStatus,
@@ -18,6 +19,7 @@ import type {
   RepairPlanSummary,
   RetentionPruneResponse,
   SandboxCacheInfo,
+  SandboxPrepareResponse,
   VerificationRunSummary,
   VersioningMode,
   VersionRecordSummary,
@@ -37,6 +39,7 @@ interface ProjectDashboardPageProps {
   resources: MonitoredResourceSummary[];
   observations: ObservationSummary[];
   incidents: IncidentSummary[];
+  dockerStatus: DockerEnvironmentStatus | null;
   sandboxCache: SandboxCacheInfo | null;
   verifications: VerificationRunSummary[];
   repairs: RepairPlanSummary[];
@@ -56,6 +59,9 @@ interface ProjectDashboardPageProps {
   onLoadIncidentTimeline: (incidentId: string) => Promise<IncidentTimelineResponse>;
   onAnalyzeIncident: (incidentId: string, forceRefresh: boolean) => Promise<void>;
   onOrchestrateIncident: (incidentId: string) => Promise<void>;
+  onRefreshDocker: () => Promise<void>;
+  onPrepareSandbox: () => Promise<SandboxPrepareResponse>;
+  onRunHarnessSmokeTest: () => Promise<VerificationRunSummary>;
   onRunVerification: (command: string | null) => Promise<void>;
   onLoadRepairDetail: (repairId: string) => Promise<RepairDetailResponse>;
   onLoadIdeConfig: (projectId: string, clientId: IdeClientId) => Promise<IdeConfigSnippetResponse>;
@@ -79,6 +85,7 @@ export function ProjectDashboardPage({
   resources,
   observations,
   incidents,
+  dockerStatus,
   sandboxCache,
   verifications,
   repairs,
@@ -98,6 +105,9 @@ export function ProjectDashboardPage({
   onLoadIncidentTimeline,
   onAnalyzeIncident,
   onOrchestrateIncident,
+  onRefreshDocker,
+  onPrepareSandbox,
+  onRunHarnessSmokeTest,
   onRunVerification,
   onLoadRepairDetail,
   onLoadIdeConfig,
@@ -179,8 +189,9 @@ export function ProjectDashboardPage({
     <div>
       <header className="app-header">
         <div>
+          <span className="section-eyebrow">PROJECT WORKBENCH // {project.stack_preset}</span>
           <h2>{project.name}</h2>
-          <p className="subtitle">{project.root_path}</p>
+          <p className="subtitle mono-num">{project.root_path}</p>
         </div>
         <div className="inline-form">
           <button type="button" onClick={onBackToCommon}>
@@ -441,9 +452,13 @@ export function ProjectDashboardPage({
       {activeTab === "verification" && (
         <VerificationPanel
           controls={controls}
+          dockerStatus={dockerStatus}
           sandboxCache={sandboxCache}
           verifications={verifications}
           saving={saving}
+          onRefreshDocker={onRefreshDocker}
+          onPrepareSandbox={onPrepareSandbox}
+          onRunHarnessSmokeTest={onRunHarnessSmokeTest}
           onRunVerification={onRunVerification}
         />
       )}

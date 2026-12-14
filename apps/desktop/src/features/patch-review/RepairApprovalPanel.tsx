@@ -138,7 +138,25 @@ export function RepairApprovalPanel({
           </div>
 
           {detail.latest_patch && (
-            <pre aria-label="Candidate patch diff">{detail.latest_patch.diff_text}</pre>
+            <div className="diff-surface" role="region" aria-label="Candidate patch diff">
+              {detail.latest_patch.diff_text.split("\n").map((line, lineIdx) => {
+                let kind = "";
+                if (line.startsWith("+") && !line.startsWith("+++")) kind = "add";
+                else if (line.startsWith("-") && !line.startsWith("---")) kind = "del";
+                else if (line.startsWith("@@")) kind = "hunk";
+                return (
+                  <span
+                    key={`${String(lineIdx)}-${line.slice(0, 16)}`}
+                    className={`diff-line ${kind}`}
+                  >
+                    <span className="diff-gutter" aria-hidden="true">
+                      {String(lineIdx + 1)}
+                    </span>
+                    <span>{line || " "}</span>
+                  </span>
+                );
+              })}
+            </div>
           )}
 
           <div className="inline-form">

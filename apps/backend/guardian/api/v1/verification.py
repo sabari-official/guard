@@ -1,4 +1,4 @@
-"""Authenticated endpoints for Cached Sandbox Cache & Strict Verification runs."""
+"""Authenticated endpoints for Cached Sandbox Cache, Docker Harness, & Verification runs."""
 
 from __future__ import annotations
 
@@ -15,7 +15,9 @@ from guardian.core.config import GuardianSettings
 from guardian.core.logging import correlation_id_var
 from guardian.modules.sandbox.infrastructure.backends import SandboxBackend
 from guardian.modules.verification.application.schemas import (
+    DockerEnvironmentStatus,
     SandboxCacheInfo,
+    SandboxPrepareResponse,
     VerificationRunRequest,
     VerificationRunSummary,
 )
@@ -32,6 +34,19 @@ def _cid(request: Request) -> str:
 
 
 @router.get(
+    "/sandbox/docker/status",
+    response_model=DockerEnvironmentStatus,
+    summary="Inspect host Docker CLI, engine daemon, and internal network readiness",
+)
+async def get_docker_sandbox_status(
+    session: Session = Depends(get_db_session),  # noqa: B008
+    settings: GuardianSettings = Depends(get_settings),  # noqa: B008
+    backend: SandboxBackend = Depends(get_sandbox_backend),  # noqa: B008
+) -> DockerEnvironmentStatus:
+    return VerificationService(session, settings=settings, backend=backend).get_docker_status()
+
+
+@router.get(
     "/projects/{project_id}/sandbox-cache",
     response_model=SandboxCacheInfo,
     summary="Inspect lockfile-hashed cached per-project sandbox image info",
@@ -44,6 +59,42 @@ async def get_sandbox_cache(
 ) -> SandboxCacheInfo:
     return VerificationService(session, settings=settings, backend=backend).get_sandbox_cache(
         project_id,
+    )
+
+
+@router.post(
+    "/projects/{project_id}/sandbox/prepare",
+    response_model=SandboxPrepareResponse,
+    summary="Build per-project hardened Docker sandbox image and internal network",
+)
+async def prepare_project_sandbox(
+    project_id: str,
+    request: Request,
+    session: Session = Depends(get_db_session),  # noqa: B008
+    settings: GuardianSettings = Depends(get_settings),  # noqa: B008
+    backend: SandboxBackend = Depends(get_sandbox_backend),  # noqa: B008
+) -> SandboxPrepareResponse:
+    return VerificationService(session, settings=settings, backend=backend).prepare_sandbox(
+        project_id,
+        correlation_id=_cid(request),
+    )
+
+
+@router.post(
+    "/projects/{project_id}/sandbox/harness-test",
+    response_model=VerificationRunSummary,
+    summary="Execute an isolated ephemeral container smoke probe (VAL-003 harness)",
+)
+async def run_sandbox_harness_smoke_test(
+    project_id: str,
+    request: Request,
+    session: Session = Depends(get_db_session),  # noqa: B008
+    settings: GuardianSettings = Depends(get_settings),  # noqa: B008
+    backend: SandboxBackend = Depends(get_sandbox_backend),  # noqa: B008
+) -> VerificationRunSummary:
+    return VerificationService(session, settings=settings, backend=backend).run_harness_smoke_test(
+        project_id,
+        correlation_id=_cid(request),
     )
 
 

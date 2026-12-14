@@ -72,6 +72,20 @@ export function DiagnosisClarityCard({
             {lastOrchestration.queued_reason && (
               <div className="subtitle">{lastOrchestration.queued_reason}</div>
             )}
+            {lastOrchestration.generated_repair_id && (
+              <div className="subtitle">
+                <span className="badge ok">
+                  AI REPAIR STAGED ({lastOrchestration.generated_repair_status ?? "planned"})
+                </span>{" "}
+                Inspect Patch #{lastOrchestration.generated_repair_id.slice(0, 8)} in Repairs &amp;
+                Recovery tab before approving.
+              </div>
+            )}
+            {lastOrchestration.generated_repair_error && (
+              <div className="subtitle">
+                AI repair rejected by safety guard: {lastOrchestration.generated_repair_error}
+              </div>
+            )}
           </div>
         </div>
       )}

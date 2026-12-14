@@ -24,24 +24,24 @@ class FreeRouteSpec:
 VERIFIED_FREE_ROUTES: dict[ProviderName, FreeRouteSpec] = {
     "gemini": FreeRouteSpec(
         provider="gemini",
-        model_id="gemini-2.5-flash",
+        model_id="gemini-3.5-flash-lite",
         endpoint_url=(
             "https://generativelanguage.googleapis.com/v1beta/models/"
-            "gemini-2.5-flash:generateContent"
+            "gemini-3.5-flash-lite:generateContent"
         ),
         tier="free-tier",
         billing_verified_zero=True,
     ),
     "groq": FreeRouteSpec(
         provider="groq",
-        model_id="llama-3.3-70b-versatile",
+        model_id="qwen/qwen3.8-27b",
         endpoint_url="https://api.groq.com/openai/v1/chat/completions",
         tier="free-tier",
         billing_verified_zero=True,
     ),
     "openrouter": FreeRouteSpec(
         provider="openrouter",
-        model_id="meta-llama/llama-3.3-70b-instruct:free",
+        model_id="nvidia/nemotron-3.5-lightning:free",
         endpoint_url="https://openrouter.ai/api/v1/chat/completions",
         tier=":free-variant",
         billing_verified_zero=True,

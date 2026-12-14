@@ -1,4 +1,4 @@
-"""Authenticated endpoints for Free-Only AI Provider status, Windows credentials, and usage."""
+"""Authenticated endpoints for Free-Only AI Provider status, harness tests, and credentials."""
 
 from __future__ import annotations
 
@@ -10,22 +10,28 @@ from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from guardian.ai.adapters.clients import FreeProviderClient, HttpxFreeProviderClient
 from guardian.ai.quotas.service import QuotaService
 from guardian.ai.router.router import FreeProviderRouter
 from guardian.ai.schemas import (
+    ProviderHarnessTestResponse,
     ProviderKeyUpdateRequest,
     ProviderName,
     ProvidersStatusResponse,
     ProviderUsageSummary,
 )
+from guardian.ai.zero_cost_guard.guard import ZeroCostGuard
 from guardian.api.dependencies import (
     get_db_session,
+    get_effective_settings,
+    get_provider_client,
     get_secret_store,
-    get_settings,
     require_ipc_auth,
 )
 from guardian.core.config import GuardianSettings
+from guardian.core.exceptions import GuardianError
 from guardian.core.logging import correlation_id_var
+from guardian.core.redaction import redact_text
 from guardian.infrastructure.database.models import AuditEvent, ProviderUsageRecord
 from guardian.infrastructure.encryption.credential_store import SecretStore
 
@@ -47,7 +53,7 @@ def _cid(request: Request) -> str:
 )
 async def get_providers_status(
     session: Session = Depends(get_db_session),  # noqa: B008
-    settings: GuardianSettings = Depends(get_settings),  # noqa: B008
+    settings: GuardianSettings = Depends(get_effective_settings),  # noqa: B008
     secret_store: SecretStore = Depends(get_secret_store),  # noqa: B008
 ) -> ProvidersStatusResponse:
     quotas = QuotaService(session)
@@ -64,6 +70,72 @@ async def get_providers_status(
 
 
 @router.post(
+    "/{provider_name}/test",
+    response_model=ProviderHarnessTestResponse,
+    summary="Run a ₹0 guarded connectivity ping against a saved free-tier AI provider",
+)
+async def test_provider_connection(
+    provider_name: ProviderName,
+    request: Request,
+    session: Session = Depends(get_db_session),  # noqa: B008
+    settings: GuardianSettings = Depends(get_effective_settings),  # noqa: B008
+    secret_store: SecretStore = Depends(get_secret_store),  # noqa: B008
+    provider_client: FreeProviderClient | None = Depends(get_provider_client),  # noqa: B008
+) -> ProviderHarnessTestResponse:
+    guard = ZeroCostGuard()
+    spec = guard.assert_route_permitted(settings=settings, provider=provider_name)
+    api_key = secret_store.get_secret(provider_name)
+    if not api_key:
+        return ProviderHarnessTestResponse(
+            provider=provider_name,
+            model_id=spec.model_id,
+            ok=False,
+            latency_ms=0,
+            message="No API key saved in Windows Credential Manager for this provider.",
+            billing_verified_zero=spec.billing_verified_zero,
+        )
+
+    client = provider_client or HttpxFreeProviderClient()
+    ok = False
+    latency_ms = 0
+    message = ""
+    try:
+        completion = client.complete_structured(
+            route=spec,
+            system_prompt='Respond with valid JSON only: {"status": "ok"}',
+            user_prompt="Return a compact JSON health check object.",
+            api_key=api_key,
+            timeout_sec=15.0,
+        )
+        ok = True
+        latency_ms = completion.latency_ms
+        message = f"Connected to {spec.model_id} in {latency_ms} ms (₹0 verified)."
+    except GuardianError as exc:
+        message = redact_text(exc.message)
+
+    session.add(
+        AuditEvent(
+            timestamp=datetime.now(UTC),
+            actor="user",
+            action="provider.harness.tested",
+            resource=provider_name,
+            result="ok" if ok else "failed",
+            correlation_id=_cid(request),
+            details_json=json.dumps({"model_id": spec.model_id, "latency_ms": latency_ms}),
+        )
+    )
+    session.commit()
+    return ProviderHarnessTestResponse(
+        provider=provider_name,
+        model_id=spec.model_id,
+        ok=ok,
+        latency_ms=latency_ms,
+        message=message,
+        billing_verified_zero=spec.billing_verified_zero,
+    )
+
+
+@router.post(
     "/credentials",
     response_model=ProvidersStatusResponse,
     summary="Save or rotate a free-tier provider API key in Windows Credential Manager",
@@ -72,7 +144,7 @@ async def save_provider_credential(
     payload: ProviderKeyUpdateRequest,
     request: Request,
     session: Session = Depends(get_db_session),  # noqa: B008
-    settings: GuardianSettings = Depends(get_settings),  # noqa: B008
+    settings: GuardianSettings = Depends(get_effective_settings),  # noqa: B008
     secret_store: SecretStore = Depends(get_secret_store),  # noqa: B008
 ) -> ProvidersStatusResponse:
     secret_store.set_secret(payload.provider, payload.api_key)
@@ -104,7 +176,7 @@ async def delete_provider_credential(
     provider_name: ProviderName,
     request: Request,
     session: Session = Depends(get_db_session),  # noqa: B008
-    settings: GuardianSettings = Depends(get_settings),  # noqa: B008
+    settings: GuardianSettings = Depends(get_effective_settings),  # noqa: B008
     secret_store: SecretStore = Depends(get_secret_store),  # noqa: B008
 ) -> ProvidersStatusResponse:
     deleted = secret_store.delete_secret(provider_name)

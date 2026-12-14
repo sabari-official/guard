@@ -6,6 +6,7 @@ import type {
   CommonDashboardSummary,
   DiagnosticBundleExportResponse,
   DiagnosisSummary,
+  DockerEnvironmentStatus,
   ErrorResponse,
   GuardianSelfHealth,
   HealthResponse,
@@ -28,6 +29,7 @@ import type {
   ProjectDashboardSummary,
   ProjectSummary,
   ProjectUpdateRequest,
+  ProviderHarnessTestResponse,
   ProviderName,
   ProvidersStatusResponse,
   RebaseResultSummary,
@@ -35,6 +37,7 @@ import type {
   RepairPlanSummary,
   RetentionPruneResponse,
   SandboxCacheInfo,
+  SandboxPrepareResponse,
   VerificationRunRequest,
   VerificationRunSummary,
   VersioningMode,
@@ -400,17 +403,65 @@ export async function deleteProviderCredential(
   );
 }
 
+export async function testProviderConnection(
+  provider: ProviderName,
+  options: ApiRequestOptions = {},
+): Promise<ProviderHarnessTestResponse> {
+  return requestJson<ProviderHarnessTestResponse>(
+    `/api/v1/providers/${encodeURIComponent(provider)}/test`,
+    { method: "POST" },
+    options,
+  );
+}
+
+export async function fetchDockerStatus(
+  options: ApiRequestOptions = {},
+): Promise<DockerEnvironmentStatus> {
+  return requestJson<DockerEnvironmentStatus>(
+    "/api/v1/sandbox/docker/status",
+    { method: "GET" },
+    options,
+  );
+}
+
+export async function prepareProjectSandbox(
+  projectId: string,
+  options: ApiRequestOptions = {},
+): Promise<SandboxPrepareResponse> {
+  return requestJson<SandboxPrepareResponse>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/sandbox/prepare`,
+    { method: "POST" },
+    options,
+  );
+}
+
+export async function runSandboxHarnessSmokeTest(
+  projectId: string,
+  options: ApiRequestOptions = {},
+): Promise<VerificationRunSummary> {
+  return requestJson<VerificationRunSummary>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/sandbox/harness-test`,
+    { method: "POST" },
+    options,
+  );
+}
+
 export async function orchestrateIncident(
   incidentId: string,
   topology: AgentTopology = "four_role_sequential",
   bypassDeterministic = false,
   options: ApiRequestOptions = {},
+  autoCreateRepair = true,
 ): Promise<OrchestrationRunSummary> {
   return requestJson<OrchestrationRunSummary>(
     `/api/v1/incidents/${encodeURIComponent(incidentId)}/orchestrate`,
     {
       method: "POST",
-      body: JSON.stringify({ topology, bypass_deterministic: bypassDeterministic }),
+      body: JSON.stringify({
+        topology,
+        bypass_deterministic: bypassDeterministic,
+        auto_create_repair: autoCreateRepair,
+      }),
     },
     options,
   );

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
@@ -13,19 +14,26 @@ from sqlalchemy.orm import Session
 from guardian.core.config import GuardianSettings
 from guardian.core.exceptions import NotFoundError
 from guardian.core.resource_limits import read_host_resource_budget
-from guardian.infrastructure.database.models import VerificationRunRecord
-from guardian.modules.projects.application.schemas import SandboxNetworkMode, VerificationDepth
+from guardian.infrastructure.database.models import AuditEvent, VerificationRunRecord
+from guardian.modules.projects.application.schemas import (
+    SandboxNetworkMode,
+    VerificationDepth,
+)
 from guardian.modules.projects.application.service import ProjectService
 from guardian.modules.sandbox.domain.policy import SandboxPolicyEngine
 from guardian.modules.sandbox.infrastructure.backends import (
     DockerCliSandboxBackend,
     SandboxBackend,
     SandboxExecutionResult,
+    ensure_docker_internal_network,
+    inspect_docker_environment,
 )
 from guardian.modules.sandbox.infrastructure.image_cache import SandboxImageCacheManager
 from guardian.modules.sandbox.infrastructure.worktree import IsolatedWorktreeManager
 from guardian.modules.verification.application.schemas import (
+    DockerEnvironmentStatus,
     SandboxCacheInfo,
+    SandboxPrepareResponse,
     SkippedTestRecord,
     VerificationRunRequest,
     VerificationRunSummary,
@@ -125,6 +133,151 @@ class VerificationService:
             settings.resolved_data_dir() / "sandbox_cache.json",
         )
         self._backend: SandboxBackend = backend or DockerCliSandboxBackend()
+
+    def get_docker_status(self) -> DockerEnvironmentStatus:
+        """Probe Docker CLI, daemon engine connectivity, and guardian-internal network."""
+        return inspect_docker_environment()
+
+    def prepare_sandbox(
+        self,
+        project_id: str,
+        *,
+        correlation_id: str = "-",
+    ) -> SandboxPrepareResponse:
+        """Inspect Docker readiness, ensure isolated network, and build cached sandbox image."""
+        project = self._projects.get_project(project_id)
+        controls = self._projects.get_controls(project_id)
+        cache_info = self._cache.resolve_cache(
+            project_id=project.id,
+            project_root=Path(project.root_path),
+            stack_preset=project.stack_preset,
+            record_build=False,
+        )
+        docker_status = inspect_docker_environment()
+        if not docker_status.daemon_running or not docker_status.docker_binary_path:
+            return SandboxPrepareResponse(
+                cache=cache_info,
+                docker_status=docker_status,
+                image_built_on_daemon=False,
+                network_prepared=False,
+                build_log_excerpt=docker_status.daemon_error
+                or docker_status.remediation_hint
+                or "Docker daemon unavailable.",
+            )
+
+        network_prepared = docker_status.internal_network_ready
+        net_msg = ""
+        if controls.sandbox.network_mode == "internal" and not network_prepared:
+            network_prepared, net_msg = ensure_docker_internal_network(
+                docker_status.docker_binary_path,
+            )
+
+        built, build_log = self._cache.ensure_docker_image_built(
+            docker_bin=docker_status.docker_binary_path,
+            project_root=Path(project.root_path),
+            cache_info=cache_info,
+        )
+        if built:
+            cache_info = self._cache.resolve_cache(
+                project_id=project.id,
+                project_root=Path(project.root_path),
+                stack_preset=project.stack_preset,
+                record_build=True,
+            )
+
+        refreshed_status = inspect_docker_environment()
+        self._session.add(
+            AuditEvent(
+                timestamp=datetime.now(UTC),
+                actor="sandbox_manager",
+                action="sandbox.image.prepared",
+                resource=project.id,
+                result="ok" if built else "failed",
+                correlation_id=correlation_id,
+                details_json=json.dumps({"image_tag": cache_info.image_tag, "built": built}),
+            )
+        )
+        self._session.commit()
+        excerpt = f"{net_msg}\n{build_log}".strip()
+        return SandboxPrepareResponse(
+            cache=cache_info,
+            docker_status=refreshed_status,
+            image_built_on_daemon=built,
+            network_prepared=network_prepared,
+            build_log_excerpt=excerpt,
+        )
+
+    def run_harness_smoke_test(
+        self,
+        project_id: str,
+        *,
+        correlation_id: str = "-",
+    ) -> VerificationRunSummary:
+        """Run a non-destructive isolation smoke probe inside the configured sandbox backend."""
+        project = self._projects.get_project(project_id)
+        controls = self._projects.get_controls(project_id)
+        project_root = Path(project.root_path)
+        cache_info = self._cache.resolve_cache(
+            project_id=project.id,
+            project_root=project_root,
+            stack_preset=project.stack_preset,
+            record_build=False,
+        )
+        probe_argv = (
+            ["node", "-e", "console.log('guardian-sandbox-smoke-ok')"]
+            if project.stack_preset in {"node-react-vite", "fullstack"}
+            else ["python", "-c", "print('guardian-sandbox-smoke-ok')"]
+        )
+        run_id = str(uuid.uuid4())
+        staging_base = self._settings.resolved_data_dir() / "sandbox_worktrees"
+        worktree = self._worktrees.stage_isolated_copy(
+            project_root=project_root,
+            staging_base=staging_base,
+            run_id=run_id,
+            candidate_diff=None,
+            protected_core_files=project.protected_core_files,
+            max_files_changed=controls.sandbox.max_files_changed,
+            max_lines_changed=controls.sandbox.max_lines_changed,
+        )
+        scrubbed_env = self._policy.build_scrubbed_env()
+        try:
+            exec_result = self._backend.execute(
+                worktree_path=worktree.path,
+                argv=probe_argv,
+                env=scrubbed_env,
+                image_tag=cache_info.base_image,
+                network_mode="none",
+                timeout_sec=20.0,
+            )
+        finally:
+            worktree.cleanup()
+
+        status: VerificationStatus = (
+            "timed_out"
+            if exec_result.timed_out
+            else ("passed" if exec_result.exit_code == 0 else "failed")
+        )
+        saved = self._repo.create_run(
+            run_id=run_id,
+            project_id=project.id,
+            incident_id=None,
+            command=" ".join(probe_argv),
+            verification_depth="failing-test",
+            sandbox_cache_id=cache_info.cache_id,
+            network_mode="none",
+            status=status,
+            exit_code=exec_result.exit_code,
+            passed_count=1 if status == "passed" else 0,
+            failed_count=0 if status == "passed" else 1,
+            skipped_tests=[],
+            duration_ms=exec_result.duration_ms,
+            patch_sha256=None,
+            stdout_excerpt=exec_result.stdout,
+            stderr_excerpt=exec_result.stderr,
+            environment={**exec_result.environment_summary, "smoke_harness": True},
+            correlation_id=correlation_id,
+        )
+        return _to_summary(saved)
 
     def get_sandbox_cache(self, project_id: str) -> SandboxCacheInfo:
         project = self._projects.get_project(project_id)

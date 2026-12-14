@@ -14,11 +14,12 @@
       {
         "label": "main",
         "title": "Guardian AI",
-        "width": 1120,
-        "height": 760,
+        "width": 1240,
+        "height": 820,
         "minWidth": 840,
         "minHeight": 600,
-        "resizable": true
+        "resizable": true,
+        "decorations": false
       }
     ],
     "security": {

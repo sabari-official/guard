@@ -12,6 +12,7 @@ from guardian.ai.schemas import (
     AgentTopology,
     OrchestrateIncidentRequest,
     OrchestrationRunSummary,
+    ProviderHarnessTestResponse,
     ProviderKeyUpdateRequest,
     ProviderName,
     ProvidersStatusResponse,
@@ -81,7 +82,9 @@ from guardian.modules.repair_planning.application.schemas import (
 )
 from guardian.modules.settings.application.schemas import AppPreferences
 from guardian.modules.verification.application.schemas import (
+    DockerEnvironmentStatus,
     SandboxCacheInfo,
+    SandboxPrepareResponse,
     SkippedTestRecord,
     VerificationRunRequest,
     VerificationRunSummary,
@@ -201,6 +204,7 @@ def test_ai_json_schema_matches_pydantic_models() -> None:
     for model_cls, key in (
         (ProviderStatusItem, "ProviderStatusItem"),
         (ProvidersStatusResponse, "ProvidersStatusResponse"),
+        (ProviderHarnessTestResponse, "ProviderHarnessTestResponse"),
         (ProviderKeyUpdateRequest, "ProviderKeyUpdateRequest"),
         (ProviderUsageSummary, "ProviderUsageSummary"),
         (AgentRoleOutput, "AgentRoleOutput"),
@@ -222,6 +226,8 @@ def test_verification_json_schema_matches_pydantic_models() -> None:
     for model_cls, key in (
         (SkippedTestRecord, "SkippedTestRecord"),
         (SandboxCacheInfo, "SandboxCacheInfo"),
+        (DockerEnvironmentStatus, "DockerEnvironmentStatus"),
+        (SandboxPrepareResponse, "SandboxPrepareResponse"),
         (VerificationRunRequest, "VerificationRunRequest"),
         (VerificationRunSummary, "VerificationRunSummary"),
     ):

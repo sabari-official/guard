@@ -181,6 +181,7 @@ describe("App", () => {
       default_log_retention_days: 14,
       pause_sandbox_on_battery: true,
       battery_pause_threshold_pct: 25,
+      ai_enabled: false,
     };
 
     const mockFetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -196,7 +197,7 @@ describe("App", () => {
               version: "0.1.0",
               environment: "development",
               timestamp: "2026-12-12T00:00:00Z",
-              ai_enabled: false,
+              ai_enabled: currentPrefs.ai_enabled,
               paid_providers_allowed: false,
             }),
             { status: 200, headers: { "Content-Type": "application/json" } },
@@ -509,19 +510,115 @@ describe("App", () => {
         return Promise.resolve(
           new Response(
             JSON.stringify({
-              ai_enabled: false,
+              ai_enabled: currentPrefs.ai_enabled,
               paid_providers_allowed: false,
               providers: [
                 {
                   provider: "gemini",
-                  model_id: "gemini-2.5-flash",
+                  model_id: "gemini-3.5-flash-lite",
                   tier: "free-tier",
-                  has_credential: false,
+                  has_credential: true,
                   billing_verified_zero: true,
-                  eligible: false,
-                  reason: "No free-tier API key saved in Windows Credential Manager.",
+                  eligible: currentPrefs.ai_enabled,
+                  reason: "Verified ₹0 free-tier route ready.",
                 },
               ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+
+      if (url.endsWith("/api/v1/providers/gemini/test") && init?.method === "POST") {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              provider: "gemini",
+              model_id: "gemini-3.5-flash-lite",
+              ok: true,
+              latency_ms: 19,
+              message: "Connected to gemini-3.5-flash-lite in 19 ms (₹0 verified).",
+              billing_verified_zero: true,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+
+      if (url.endsWith("/api/v1/sandbox/docker/status")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              docker_cli_found: true,
+              docker_binary_path: "D:/Docker/docker.EXE",
+              docker_version: "Docker version 29.9.3",
+              daemon_running: true,
+              server_version: "29.9.3",
+              daemon_error: null,
+              internal_network_ready: true,
+              ready_for_containers: true,
+              remediation_hint: null,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+
+      if (url.endsWith("/api/v1/projects/proj-1/sandbox/prepare") && init?.method === "POST") {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              cache: {
+                cache_id: "sbx-proj-1-abc123",
+                project_id: "proj-1",
+                stack_preset: "python-fastapi",
+                lockfile_hash: "a".repeat(64),
+                image_tag: "guardian-sandbox/proj-1:aaaaaaaaaaaa",
+                cache_hit: true,
+                base_image: "python:3.11-slim",
+              },
+              docker_status: {
+                docker_cli_found: true,
+                docker_binary_path: "D:/Docker/docker.EXE",
+                docker_version: "Docker version 29.9.3",
+                daemon_running: true,
+                server_version: "29.9.3",
+                daemon_error: null,
+                internal_network_ready: true,
+                ready_for_containers: true,
+                remediation_hint: null,
+              },
+              image_built_on_daemon: true,
+              network_prepared: true,
+              build_log_excerpt: "Warm Docker image already available",
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+
+      if (url.endsWith("/api/v1/projects/proj-1/sandbox/harness-test") && init?.method === "POST") {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: "ver-smoke",
+              project_id: "proj-1",
+              incident_id: null,
+              command: "python -c print",
+              verification_depth: "failing-test",
+              sandbox_cache_id: "sbx-proj-1-abc123",
+              network_mode: "none",
+              status: "passed",
+              exit_code: 0,
+              passed_count: 1,
+              failed_count: 0,
+              skipped_tests: [],
+              duration_ms: 42,
+              patch_sha256: null,
+              stdout_excerpt: "guardian-sandbox-smoke-ok",
+              stderr_excerpt: "",
+              environment: { smoke_harness: true },
+              created_at: "2026-12-12T00:05:00Z",
             }),
             { status: 200, headers: { "Content-Type": "application/json" } },
           ),
@@ -821,6 +918,28 @@ describe("App", () => {
     expect(screen.getByText("Common Operational Analytics & Knowledge")).toBeInTheDocument();
     expect(screen.getByText(/Security & Audit Activity Feed \(1\)/)).toBeInTheDocument();
 
+    // Verify custom frameless Window Titlebar and Developer Status Footer
+    expect(screen.getByRole("button", { name: "Minimize window" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Maximize window" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Close window" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Guardian status bar")).toHaveTextContent("Engine Nominal");
+    expect(screen.getByText(/Docker v29\.9\.3/)).toBeInTheDocument();
+
+    // Toggle Free AI Engine live & run Model Harness ping
+    fireEvent.click(screen.getByLabelText("Enable Free AI Engine"));
+    await waitFor(() => {
+      expect(screen.getByText("AI Engine Active")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Test Model" }));
+    expect(await screen.findByText(/GEMINI HARNESS: CONNECTED/i)).toBeInTheDocument();
+
+    // Verify custom telemetry progress meters & collapsible navigation rail
+    expect(screen.getByRole("progressbar", { name: "Host CPU load" })).toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: "Host RAM usage" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Collapse navigation rail" }));
+    expect(screen.getByRole("button", { name: "Expand navigation rail" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Expand navigation rail" }));
+
     fireEvent.click(screen.getByRole("button", { name: "Open Dashboard" }));
     expect(await screen.findByText("Read-Only Discovery")).toBeInTheDocument();
 
@@ -832,12 +951,18 @@ describe("App", () => {
     expect(screen.getByText(/ERROR token=\[REDACTED\]/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: /Sandbox & Verification \(1\)/ }));
-    expect(await screen.findByText(/Isolated Sandbox & Cached Environment/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Isolated Sandbox & Docker Container Harness/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Connected \(v29\.9\.3\)/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Prepare Docker Image" }));
+    expect(await screen.findByText("DOCKER IMAGE READY")).toBeInTheDocument();
     expect(screen.getByText("Warm Cache")).toBeInTheDocument();
     expect(screen.getByText(/4 passed in 0\.14s/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: /Repairs & Recovery \(1\)/ }));
     expect(await screen.findByText(/Approve Hash & Apply Locally/)).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Candidate patch diff" })).toBeInTheDocument();
     expect(screen.getByText(/Never \(Local Only\)/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: "IDE & MCP" }));
@@ -849,6 +974,9 @@ describe("App", () => {
     expect(screen.getByText(/Stop stale dev process holding port 8000/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: "Project Controls" }));
+    expect(screen.getByLabelText("Full AI Autopilot (Rule-Bound)")).toBeInTheDocument();
+    expect(screen.getByText("Hybrid Rules & Free AI Policy")).toBeInTheDocument();
+    expect(screen.getByLabelText(/Run deterministic signature rules first/i)).toBeChecked();
     const sandboxCheckbox = await screen.findByLabelText("Fix in Sandbox");
     expect(sandboxCheckbox).not.toBeChecked();
     fireEvent.click(sandboxCheckbox);
@@ -868,13 +996,18 @@ describe("App", () => {
       expect(document.documentElement.dataset["theme"]).toBe("high-contrast");
     });
 
-    // Verify Alt+0 navigates back to Common Dashboard and Alt+M enables Reduced Motion.
+    // Verify Alt+0 navigates back to Common Dashboard and Alt+M enables Reduced Motion + toast feedback.
     fireEvent.keyDown(window, { key: "0", altKey: true });
     expect(await screen.findByText("Global Preferences")).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "m", altKey: true });
     await waitFor(() => {
       expect(document.documentElement.dataset["reducedMotion"]).toBe("true");
     });
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /Preferences updated and persisted locally/i,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
   it("shows accessible error alert when backend is unreachable", async () => {

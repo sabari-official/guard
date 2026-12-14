@@ -1,4 +1,5 @@
 import { type FormEvent, type ReactElement, useState } from "react";
+import { MeterBar } from "../../components/MeterBar";
 import type {
   DiagnosticBundleExportResponse,
   KnowledgeEntrySummary,
@@ -79,14 +80,18 @@ export function AnalyticsAndKnowledgePanel({
               </div>
             </div>
             <div className="status-card">
-              <div className="status-row">
-                <span>Patch Acceptance Rate</span>
-                <strong>{String(Math.round(metrics.patch_acceptance_rate * 100))}%</strong>
-              </div>
-              <div className="status-row">
-                <span>Verification Pass Rate</span>
-                <span>{String(Math.round(metrics.verification_pass_rate * 100))}%</span>
-              </div>
+              <MeterBar
+                label="Patch Acceptance Rate"
+                valuePct={metrics.patch_acceptance_rate * 100}
+                detail={`${String(Math.round(metrics.patch_acceptance_rate * 100))}%`}
+                tone="accent"
+              />
+              <MeterBar
+                label="Verification Pass Rate"
+                valuePct={metrics.verification_pass_rate * 100}
+                detail={`${String(Math.round(metrics.verification_pass_rate * 100))}%`}
+                tone="ok"
+              />
             </div>
             <div className="status-card">
               <div className="status-row">

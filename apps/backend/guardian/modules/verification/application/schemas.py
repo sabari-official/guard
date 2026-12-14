@@ -35,6 +35,30 @@ class SandboxCacheInfo(BaseModel):
     base_image: str
 
 
+class DockerEnvironmentStatus(BaseModel):
+    """Live Docker Engine & internal network readiness probe for hardened sandboxes."""
+
+    docker_cli_found: bool
+    docker_binary_path: str | None
+    docker_version: str | None
+    daemon_running: bool
+    server_version: str | None
+    daemon_error: str | None
+    internal_network_ready: bool
+    ready_for_containers: bool
+    remediation_hint: str | None
+
+
+class SandboxPrepareResponse(BaseModel):
+    """Result of preparing or verifying a project's cached Docker sandbox image."""
+
+    cache: SandboxCacheInfo
+    docker_status: DockerEnvironmentStatus
+    image_built_on_daemon: bool
+    network_prepared: bool
+    build_log_excerpt: str
+
+
 class VerificationRunRequest(BaseModel):
     """Request payload for POST /api/v1/projects/{id}/verify."""
 

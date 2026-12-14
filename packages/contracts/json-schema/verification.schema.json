@@ -23,6 +23,30 @@
         "base_image"
       ]
     },
+    "DockerEnvironmentStatus": {
+      "type": "object",
+      "required": [
+        "docker_cli_found",
+        "docker_binary_path",
+        "docker_version",
+        "daemon_running",
+        "server_version",
+        "daemon_error",
+        "internal_network_ready",
+        "ready_for_containers",
+        "remediation_hint"
+      ]
+    },
+    "SandboxPrepareResponse": {
+      "type": "object",
+      "required": [
+        "cache",
+        "docker_status",
+        "image_built_on_daemon",
+        "network_prepared",
+        "build_log_excerpt"
+      ]
+    },
     "VerificationRunRequest": {
       "type": "object",
       "required": []

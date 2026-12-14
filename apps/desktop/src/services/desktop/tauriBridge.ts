@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 export interface BackendConnection {
   base_url: string;
@@ -51,4 +52,34 @@ export async function syncWindowsAutostart(enabled: boolean): Promise<void> {
     return;
   }
   await invoke("set_windows_autostart", { enabled });
+}
+
+export async function minimizeDesktopWindow(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await getCurrentWindow().minimize();
+}
+
+export async function toggleMaximizeDesktopWindow(): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  const win = getCurrentWindow();
+  await win.toggleMaximize();
+  return win.isMaximized();
+}
+
+export async function closeDesktopWindow(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await getCurrentWindow().close();
+}
+
+export async function startWindowDragging(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await getCurrentWindow().startDragging();
 }

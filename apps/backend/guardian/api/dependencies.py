@@ -29,6 +29,24 @@ def get_settings(request: Request) -> GuardianSettings:
     return settings
 
 
+def resolve_effective_settings(
+    settings: GuardianSettings,
+    session: Session | None,
+) -> GuardianSettings:
+    """Overlay non-secret SQLite preferences onto settings while keeping ₹0 policy immutable."""
+    if session is None:
+        return settings
+    from guardian.modules.settings.application.service import SettingsService
+
+    prefs = SettingsService(session).get_preferences()
+    return settings.model_copy(
+        update={
+            "ai_enabled": bool(settings.ai_enabled or prefs.ai_enabled),
+            "paid_providers_allowed": False,
+        }
+    )
+
+
 def require_ipc_auth(
     request: Request,
     authorization: str | None = Header(default=None),
@@ -58,6 +76,14 @@ def get_db_session(request: Request) -> Generator[Session, None, None]:
         yield session
     finally:
         session.close()
+
+
+def get_effective_settings(
+    request: Request,
+    session: Session = Depends(get_db_session),  # noqa: B008
+) -> GuardianSettings:
+    """Return effective settings incorporating persisted runtime AI preference toggles."""
+    return resolve_effective_settings(get_settings(request), session)
 
 
 def get_secret_store(request: Request) -> SecretStore:

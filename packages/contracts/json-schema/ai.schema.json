@@ -31,6 +31,17 @@
       "type": "object",
       "required": ["ai_enabled", "paid_providers_allowed", "providers"]
     },
+    "ProviderHarnessTestResponse": {
+      "type": "object",
+      "required": [
+        "provider",
+        "model_id",
+        "ok",
+        "latency_ms",
+        "message",
+        "billing_verified_zero"
+      ]
+    },
     "ProviderKeyUpdateRequest": {
       "type": "object",
       "required": ["provider", "api_key"]

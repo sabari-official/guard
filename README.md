@@ -56,8 +56,11 @@ powershell -ExecutionPolicy Bypass -File .\scripts\testing\run-all-tests.ps1
 # Run backend API server locally (127.0.0.1:8765)
 powershell -ExecutionPolicy Bypass -File .\scripts\development\start-backend.ps1
 
-# Run frontend Vite dev server locally (127.0.0.1:5173)
+# Run Guardian AI Tauri desktop app (auto-starts managed FastAPI sidecar + tray)
 powershell -ExecutionPolicy Bypass -File .\scripts\development\start-desktop.ps1
+
+# Optional: run standalone Vite frontend UI only (127.0.0.1:5173)
+powershell -ExecutionPolicy Bypass -File .\scripts\development\start-desktop.ps1 -WebOnly
 ```
 
 ## Non-negotiable constraints

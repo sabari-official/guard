@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-    Start the Guardian AI desktop frontend (Vite dev server or Tauri 2 desktop app).
+    Start the Guardian AI Tauri 2 desktop application (with managed FastAPI sidecar) or Vite UI only.
 #>
 param(
-    [switch]$Tauri
+    [switch]$WebOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -15,11 +15,11 @@ if (-not $env:CARGO_TARGET_DIR) {
 
 Push-Location $RepoRoot
 try {
-    if ($Tauri) {
-        npm --workspace @guardian/desktop run tauri dev
+    if ($WebOnly) {
+        npm run dev:desktop
     }
     else {
-        npm run dev:desktop
+        npm --workspace @guardian/desktop run tauri dev
     }
     exit $LASTEXITCODE
 }

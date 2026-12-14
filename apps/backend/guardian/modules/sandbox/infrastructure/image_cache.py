@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 from typing import cast
 
+from guardian.core.redaction import redact_text
 from guardian.modules.projects.application.schemas import StackPreset
 from guardian.modules.verification.application.schemas import SandboxCacheInfo
 
@@ -32,7 +36,7 @@ _BASE_IMAGE_MAP: dict[StackPreset, str] = {
 
 
 class SandboxImageCacheManager:
-    """Compute dependency lockfile digests and track warm per-project cache keys."""
+    """Compute dependency lockfile digests and track/build warm per-project container images."""
 
     def __init__(self, cache_index_path: Path) -> None:
         self._index_path = cache_index_path
@@ -80,6 +84,73 @@ class SandboxImageCacheManager:
             base_image=base_image,
         )
 
+    def ensure_docker_image_built(
+        self,
+        *,
+        docker_bin: str,
+        project_root: Path,
+        cache_info: SandboxCacheInfo,
+        timeout_sec: float = 120.0,
+    ) -> tuple[bool, str]:
+        """Inspect or build a per-project non-root container image cleanly (no secrets baked in)."""
+        inspect_proc = subprocess.run(  # noqa: S603
+            [docker_bin, "image", "inspect", cache_info.image_tag],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5.0,
+            shell=False,
+            check=False,
+        )
+        if inspect_proc.returncode == 0:
+            return True, f"Warm Docker image already available: {cache_info.image_tag}"
+
+        with tempfile.TemporaryDirectory(prefix="guardian-docker-ctx-") as tmp_dir:
+            ctx = Path(tmp_dir)
+            dockerfile_lines = [
+                f"FROM {cache_info.base_image}",
+                "WORKDIR /workspace",
+            ]
+            # Copy only non-secret dependency manifests when present for fast pre-cached layers.
+            req_file = project_root / "requirements.txt"
+            if req_file.is_file() and cache_info.base_image.startswith("python:"):
+                shutil.copy2(req_file, ctx / "requirements.txt")
+                dockerfile_lines.append("COPY requirements.txt /tmp/requirements.txt")
+                dockerfile_lines.append(
+                    "RUN pip install --no-cache-dir -r /tmp/requirements.txt pytest"
+                )
+            elif cache_info.base_image.startswith("python:"):
+                dockerfile_lines.append("RUN pip install --no-cache-dir pytest")
+
+            dockerfile_path = ctx / "Dockerfile"
+            dockerfile_path.write_text("\n".join(dockerfile_lines) + "\n", encoding="utf-8")
+
+            build_proc = subprocess.run(  # noqa: S603
+                [
+                    docker_bin,
+                    "build",
+                    "-t",
+                    cache_info.image_tag,
+                    "-f",
+                    str(dockerfile_path),
+                    str(ctx),
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout_sec,
+                shell=False,
+                check=False,
+            )
+            combined = redact_text(
+                f"{build_proc.stdout}\n{build_proc.stderr}".strip(),
+            )[-3000:]
+            if build_proc.returncode == 0:
+                return True, combined or f"Built Docker sandbox image {cache_info.image_tag}"
+            return False, combined or f"Docker build exited with code {build_proc.returncode}"
+
     def _load_index(self) -> dict[str, str]:
         if not self._index_path.is_file():
             return {}
@@ -91,4 +162,7 @@ class SandboxImageCacheManager:
 
     def _save_index(self, entries: dict[str, str]) -> None:
         self._index_path.parent.mkdir(parents=True, exist_ok=True)
-        self._index_path.write_text(json.dumps(entries, indent=2), encoding="utf-8")
+        self._save_text(json.dumps(entries, indent=2))
+
+    def _save_text(self, text: str) -> None:
+        self._index_path.write_text(text, encoding="utf-8")

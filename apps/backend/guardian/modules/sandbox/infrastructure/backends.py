@@ -13,7 +13,9 @@ from pathlib import Path
 from typing import Protocol
 
 from guardian.core.exceptions import SandboxDeniedError
+from guardian.core.redaction import redact_text
 from guardian.modules.projects.application.schemas import SandboxNetworkMode
+from guardian.modules.verification.application.schemas import DockerEnvironmentStatus
 
 _SANDBOX_QUEUE_LOCK = threading.BoundedSemaphore(1)
 _MAX_OUTPUT_CHARS = 32000
@@ -44,6 +46,136 @@ class SandboxBackend(Protocol):
         network_mode: SandboxNetworkMode,
         timeout_sec: float = 60.0,
     ) -> SandboxExecutionResult: ...
+
+
+def inspect_docker_environment(
+    *,
+    internal_network_name: str = "guardian-internal",
+) -> DockerEnvironmentStatus:
+    """Probe Docker CLI, daemon engine connectivity, and isolated internal network."""
+    docker_bin = shutil.which("docker")
+    if docker_bin is None:
+        return DockerEnvironmentStatus(
+            docker_cli_found=False,
+            docker_binary_path=None,
+            docker_version=None,
+            daemon_running=False,
+            server_version=None,
+            daemon_error="Docker CLI executable was not found on PATH.",
+            internal_network_ready=False,
+            ready_for_containers=False,
+            remediation_hint=(
+                "Install Docker Desktop for Windows and start its Linux container engine."
+            ),
+        )
+
+    cli_version: str | None = None
+    try:
+        ver_proc = subprocess.run(  # noqa: S603
+            [docker_bin, "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5.0,
+            shell=False,
+            check=False,
+        )
+        if ver_proc.returncode == 0:
+            cli_version = ver_proc.stdout.strip() or None
+    except (OSError, subprocess.TimeoutExpired):
+        cli_version = None
+
+    daemon_running = False
+    server_version: str | None = None
+    daemon_error: str | None = None
+    try:
+        info_proc = subprocess.run(  # noqa: S603
+            [docker_bin, "info", "--format", "{{.ServerVersion}}"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=6.0,
+            shell=False,
+            check=False,
+        )
+        if info_proc.returncode == 0 and info_proc.stdout.strip():
+            daemon_running = True
+            server_version = info_proc.stdout.strip()
+        else:
+            raw_err = info_proc.stderr.strip() or info_proc.stdout.strip()
+            daemon_error = redact_text(raw_err[:400]) or "Docker daemon did not respond cleanly."
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        daemon_error = redact_text(str(exc))
+
+    internal_net_ready = False
+    if daemon_running:
+        try:
+            net_proc = subprocess.run(  # noqa: S603
+                [docker_bin, "network", "inspect", internal_network_name],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=5.0,
+                shell=False,
+                check=False,
+            )
+            internal_net_ready = net_proc.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            internal_net_ready = False
+
+    remediation = (
+        None
+        if daemon_running
+        else ("Start Docker Desktop on Windows and wait for the Linux engine pipe to become ready.")
+    )
+    return DockerEnvironmentStatus(
+        docker_cli_found=True,
+        docker_binary_path=docker_bin,
+        docker_version=cli_version,
+        daemon_running=daemon_running,
+        server_version=server_version,
+        daemon_error=daemon_error,
+        internal_network_ready=internal_net_ready,
+        ready_for_containers=daemon_running,
+        remediation_hint=remediation,
+    )
+
+
+def ensure_docker_internal_network(
+    docker_bin: str,
+    network_name: str = "guardian-internal",
+) -> tuple[bool, str]:
+    """Ensure an isolated Docker `--internal` network exists when dependency fetches need cache."""
+    inspect_proc = subprocess.run(  # noqa: S603
+        [docker_bin, "network", "inspect", network_name],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=5.0,
+        shell=False,
+        check=False,
+    )
+    if inspect_proc.returncode == 0:
+        return True, f"Internal network '{network_name}' already exists."
+
+    create_proc = subprocess.run(  # noqa: S603
+        [docker_bin, "network", "create", "--driver", "bridge", "--internal", network_name],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=10.0,
+        shell=False,
+        check=False,
+    )
+    if create_proc.returncode == 0:
+        return True, f"Created internal Docker network '{network_name}'."
+    msg = redact_text(create_proc.stderr.strip() or create_proc.stdout.strip())
+    return False, f"Failed creating internal Docker network '{network_name}': {msg}"
 
 
 def build_docker_run_args(
@@ -103,6 +235,18 @@ class DockerCliSandboxBackend:
         if docker_bin is None:
             raise SandboxDeniedError("Docker CLI not found on host PATH.")
 
+        status = inspect_docker_environment(internal_network_name=self._internal_net)
+        if not status.daemon_running:
+            detail = status.daemon_error or "Docker Engine daemon is stopped."
+            raise SandboxDeniedError(
+                f"Docker daemon is not running ({detail}). {status.remediation_hint or ''}".strip(),
+            )
+
+        if network_mode == "internal" and not status.internal_network_ready:
+            net_ok, net_msg = ensure_docker_internal_network(docker_bin, self._internal_net)
+            if not net_ok:
+                raise SandboxDeniedError(net_msg)
+
         cmd = build_docker_run_args(
             docker_bin=docker_bin,
             worktree_path=worktree_path,
@@ -124,6 +268,7 @@ class DockerCliSandboxBackend:
                 "cap_drop": "ALL",
                 "non_root": True,
                 "read_only_rootfs": True,
+                "docker_server_version": status.server_version,
             },
         )
 

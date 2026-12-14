@@ -51,10 +51,61 @@ export function ProjectControlsPanel({
     });
   };
 
+  const fullAutopilotActive =
+    !controls.modes.monitoring_only &&
+    controls.modes.ai_diagnosis &&
+    controls.modes.fix_in_sandbox &&
+    controls.ai_policy.free_ai_enabled &&
+    controls.ai_policy.outbound_consent_granted;
+
+  const handleToggleFullAutopilot = (checked: boolean) => {
+    if (checked) {
+      void onUpdate({
+        modes: {
+          ...controls.modes,
+          monitoring_only: false,
+          ai_diagnosis: true,
+          fix_in_sandbox: true,
+        },
+        ai_policy: {
+          ...controls.ai_policy,
+          free_ai_enabled: true,
+          outbound_consent_granted: true,
+        },
+      });
+    } else {
+      void onUpdate({
+        ai_policy: {
+          ...controls.ai_policy,
+          free_ai_enabled: false,
+        },
+      });
+    }
+  };
+
   return (
     <div>
       <div className="status-card">
-        <h3>Primary Action Checkboxes</h3>
+        <div className="status-row">
+          <div>
+            <h3>Primary Action Checkboxes</h3>
+            <p className="subtitle">
+              Enable Full AI Autopilot to let Guardian automatically monitor, AI-diagnose, stage
+              fixes in Docker sandbox, verify tests, and pause only at Hash-Bound Human Approval.
+            </p>
+          </div>
+          <label className="checkbox-pill">
+            <input
+              type="checkbox"
+              disabled={saving}
+              checked={fullAutopilotActive}
+              onChange={(e) => {
+                handleToggleFullAutopilot(e.target.checked);
+              }}
+            />
+            Full AI Autopilot (Rule-Bound)
+          </label>
+        </div>
         <div className="checkbox-bar">
           <label className="checkbox-pill">
             <input
@@ -360,6 +411,56 @@ export function ProjectControlsPanel({
             <option value="repair-branch">Dedicated Repair Branch</option>
             <option value="snapshot-only">Apply + Snapshot Only</option>
           </select>
+        </div>
+      </div>
+
+      <div className="status-card">
+        <h3>Hybrid Rules &amp; Free AI Policy</h3>
+        <div className="status-row">
+          <label htmlFor="ctrl-det-first">
+            Run deterministic signature rules first before calling AI (Recommended Hybrid)
+          </label>
+          <input
+            id="ctrl-det-first"
+            type="checkbox"
+            disabled={saving}
+            checked={controls.ai_policy.deterministic_first}
+            onChange={(e) => {
+              void onUpdate({
+                ai_policy: { ...controls.ai_policy, deterministic_first: e.target.checked },
+              });
+            }}
+          />
+        </div>
+        <div className="status-row">
+          <label htmlFor="ctrl-free-ai">Allow Free-Only AI calls for this project (₹0 cap)</label>
+          <input
+            id="ctrl-free-ai"
+            type="checkbox"
+            disabled={saving}
+            checked={controls.ai_policy.free_ai_enabled}
+            onChange={(e) => {
+              void onUpdate({
+                ai_policy: { ...controls.ai_policy, free_ai_enabled: e.target.checked },
+              });
+            }}
+          />
+        </div>
+        <div className="status-row">
+          <label htmlFor="ctrl-outbound-consent">
+            Grant redacted outbound prompt consent (50-150 sanitized lines max)
+          </label>
+          <input
+            id="ctrl-outbound-consent"
+            type="checkbox"
+            disabled={saving}
+            checked={controls.ai_policy.outbound_consent_granted}
+            onChange={(e) => {
+              void onUpdate({
+                ai_policy: { ...controls.ai_policy, outbound_consent_granted: e.target.checked },
+              });
+            }}
+          />
         </div>
       </div>
 
