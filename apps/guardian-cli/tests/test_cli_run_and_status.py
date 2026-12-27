@@ -95,3 +95,110 @@ def test_cli_restore_blocks_zip_path_traversal(tmp_path: Path) -> None:
 
     with pytest.raises(GuardianCliError):
         restore_local_backup(archive_zip=malicious_zip, target_data_dir=tmp_path / "clean")
+
+
+def test_cli_branding_version_and_extended_commands(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+
+    rc = main(["version"])
+    assert rc == 0
+    out_ver = capsys.readouterr().out
+    assert "Guard · Code-Guardian CLI" in out_ver
+    assert "guard" in out_ver
+
+    seen_calls: list[tuple[str, str]] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        seen_calls.append((request.method, str(request.url.path)))
+        if request.url.path == "/api/v1/projects":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": "proj-1",
+                        "name": "Demo",
+                        "status": "active",
+                        "stack_preset": "python-fastapi",
+                        "root_path": "D:/Demo",
+                    }
+                ],
+            )
+        if request.url.path == "/api/v1/projects/proj-1/git/overview":
+            return httpx.Response(
+                200,
+                json={
+                    "branch": "main",
+                    "head_commit": "abc1234",
+                    "is_dirty": True,
+                    "tags": ["v0.1.0"],
+                    "changed_files": [
+                        {"status": "modified", "path": "app.py", "additions": 2, "deletions": 1}
+                    ],
+                    "commits": [
+                        {
+                            "short_sha": "abc1234",
+                            "author_name": "Dev",
+                            "files_changed": 1,
+                            "insertions": 2,
+                            "deletions": 1,
+                            "subject": "fix bug",
+                        }
+                    ],
+                },
+            )
+        if request.url.path == "/api/v1/integrations/ide-config":
+            return httpx.Response(
+                200,
+                json={
+                    "scope_mode": "common",
+                    "display_name": "Antigravity IDE",
+                    "config_path_hint": "~/.gemini/antigravity/mcp_config.json",
+                    "config_json": '{"mcpServers":{"guardian":{"command":"python"}}}',
+                },
+            )
+        return httpx.Response(200, json=[])
+
+    transport = httpx.MockTransport(_handler)
+    real_client = httpx.Client
+
+    def _patched_client(*args: object, **kwargs: object) -> httpx.Client:
+        kwargs["transport"] = transport
+        return real_client(**kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(httpx, "Client", _patched_client)
+
+    assert main(["--token", "tok", "projects", "list"]) == 0
+    proj_out = capsys.readouterr().out
+    assert "Guard · Code-Guardian CLI" in proj_out
+    assert "Demo" in proj_out
+
+    assert main(["--no-banner", "--token", "tok", "git", "status", "--project-id", "proj-1"]) == 0
+    git_out = capsys.readouterr().out
+    assert "Guard · Code-Guardian CLI" not in git_out
+    assert "app.py" in git_out
+
+    assert main(["--json", "--token", "tok", "mcp", "config", "--client", "antigravity"]) == 0
+    mcp_json = json.loads(capsys.readouterr().out)
+    assert mcp_json["scope_mode"] == "common"
+    assert ("GET", "/api/v1/projects") in seen_calls
+    assert ("GET", "/api/v1/projects/proj-1/git/overview") in seen_calls
+    assert ("GET", "/api/v1/integrations/ide-config") in seen_calls
+
+
+def test_cli_interactive_shell_hero_banner_and_slash_controls(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    inputs = iter(["/help", "/doctor", "/exit"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(inputs))
+
+    rc = main(["--base-url", "http://127.0.0.1:59999"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "Guard · Code-Guardian CLI" in out
+    assert "Interactive Slash Controls:" in out
+    assert "free_disk_gb" in out
+    assert "Goodbye from Guard CLI." in out

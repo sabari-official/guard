@@ -13,6 +13,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 AppEnvironment = Literal["development", "test", "production"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 LogFormat = Literal["json", "console"]
+SandboxBackendMode = Literal["docker", "local_worktree", "static_only"]
 
 _DEFAULT_CORS_ORIGINS = [
     "http://127.0.0.1:5173",
@@ -36,7 +37,7 @@ class GuardianSettings(BaseSettings):
         extra="ignore",
     )
 
-    app_name: str = "Guardian AI"
+    app_name: str = "Guard"
     app_version: str = "0.1.0"
     app_env: AppEnvironment = "development"
 
@@ -60,6 +61,24 @@ class GuardianSettings(BaseSettings):
     # Free-only AI policy defaults: disabled until Phase 6, paid routes strictly forbidden.
     ai_enabled: bool = False
     paid_providers_allowed: bool = False
+
+    # Opt-in loopback OTLP/HTTP receiver (port 4318 on 127.0.0.1 only).
+    otlp_http_enabled: bool = False
+    otlp_http_port: int = Field(default=4318, ge=1024, le=65535)
+
+    # Hardware-calibrated low-load sandbox settings (Docker stays on-demand by default).
+    sandbox_backend: SandboxBackendMode = "docker"
+    auto_start_docker: bool = False
+    docker_lightweight_mode: bool = True
+    docker_container_memory_mb: int = Field(default=384, ge=128, le=4096)
+    docker_container_cpus: float = Field(default=0.5, ge=0.25, le=4.0)
+    docker_container_pids_limit: int = Field(default=48, ge=16, le=512)
+    docker_container_tmpfs_mb: int = Field(default=96, ge=32, le=1024)
+    docker_autostart_cooldown_sec: float = Field(default=180.0, ge=15.0, le=3600.0)
+    local_worktree_memory_mb: int = Field(default=512, ge=128, le=4096)
+    local_worktree_max_processes: int = Field(default=32, ge=4, le=256)
+    min_docker_free_disk_gb: float = Field(default=4.0, ge=0.5, le=50.0)
+    warn_free_disk_gb: float = Field(default=8.0, ge=1.0, le=100.0)
 
     cors_allowed_origins: list[str] = Field(default_factory=lambda: list(_DEFAULT_CORS_ORIGINS))
 

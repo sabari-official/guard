@@ -16,9 +16,9 @@ Per [CODEBASE_STRUCTURE.md](../architecture/CODEBASE_STRUCTURE.md), every task m
 - [x] `GUA-003` **VERIFIED** — Implement centralized secret redaction and structured JSON/console logging with correlation IDs and bounded rotation.
   - *Modules / Paths:* `apps/backend/guardian/core/redaction.py`, `apps/backend/guardian/core/logging.py`, `apps/backend/guardian/api/middleware/correlation.py`
   - *Acceptance:* `apps/backend/tests/unit/test_redaction.py`, `apps/backend/tests/unit/test_logging.py`
-- [ ] `GUA-004` **IN_PROGRESS** — Implement validated configuration (`GuardianSettings`, loopback host check, `paid_providers_allowed=False` guard) and OS secret storage.
-  - *Modules / Paths:* `apps/backend/guardian/core/config.py`, `.env.example` (verified); Windows Credential Manager adapter in `apps/backend/guardian/infrastructure/encryption/` (Phase 6)
-  - *Acceptance:* `apps/backend/tests/unit/test_config.py` (Phase 0 done); Phase 6 OS keyring tests pending
+- [x] `GUA-004` **VERIFIED** — Implement validated configuration (`GuardianSettings`, loopback host check, `paid_providers_allowed=False` guard) and OS secret storage.
+  - *Modules / Paths:* `apps/backend/guardian/core/config.py`, `.env.example`, `apps/backend/guardian/infrastructure/encryption/`
+  - *Acceptance:* `apps/backend/tests/unit/test_config.py`, `apps/backend/tests/security/test_zero_billing_guard.py` (completed alongside `GUA-014` Windows Credential Manager adapter)
 - [x] `GUA-005` **VERIFIED** — Implement canonical `API.md` `ErrorResponse` exception envelope, `GET /api/v1/health`, and React `DashboardPage` + `ErrorBoundary` + loopback API client.
   - *Modules / Paths:* `apps/backend/guardian/core/exceptions.py`, `apps/backend/guardian/api/exception_handlers/`, `apps/backend/guardian/api/v1/health.py`, `apps/desktop/src/pages/dashboard/`, `apps/desktop/src/services/api/`
   - *Acceptance:* `apps/backend/tests/api/test_errors_and_health.py`, `apps/desktop/src/app/App.test.tsx`, `apps/desktop/src/services/api/client.test.ts`

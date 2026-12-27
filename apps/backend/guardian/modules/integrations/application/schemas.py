@@ -50,3 +50,48 @@ class IdeConfigSnippetResponse(BaseModel):
     mcp_enabled_for_project: bool
     enabled_scopes: list[McpToolScope]
     config_json: str
+
+
+class McpProjectStatusItem(BaseModel):
+    """Per-project MCP opt-in status and enabled read-only scopes."""
+
+    project_id: str
+    project_name: str
+    root_path: str
+    mcp_enabled: bool
+    enabled_scopes: list[McpToolScope]
+
+
+class McpToolInfo(BaseModel):
+    """Enumerated read-only MCP tool descriptor."""
+
+    name: str
+    scope: McpToolScope
+    description: str
+
+
+class CommonIdeConfigResponse(BaseModel):
+    """Common (multi-project) or project-scoped secret-free IDE MCP config snippet."""
+
+    scope_mode: Literal["common", "project"]
+    project_id: str | None
+    client_id: IdeClientId
+    display_name: str
+    transport: str
+    config_path_hint: str
+    config_json: str
+    opted_in_project_count: int
+    total_project_count: int
+    projects: list[McpProjectStatusItem]
+
+
+class McpGatewayStatusResponse(BaseModel):
+    """Common IDE & MCP gateway status showing supported clients, tools, and project opt-ins."""
+
+    gateway_ready: bool
+    transport: str
+    readonly_tools: list[McpToolInfo]
+    projects: list[McpProjectStatusItem]
+    clients: list[IdeClientInfo]
+    opted_in_project_count: int
+    total_project_count: int

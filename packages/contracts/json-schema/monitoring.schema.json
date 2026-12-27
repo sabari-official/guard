@@ -35,6 +35,30 @@
     "MonitoringCheckResponse": {
       "type": "object",
       "required": ["project_id", "slept", "recommended_interval_sec", "resources", "observations"]
+    },
+    "OtlpSpanSummary": {
+      "type": "object",
+      "required": [
+        "trace_id",
+        "span_id",
+        "service_name",
+        "span_name",
+        "severity",
+        "summary",
+        "observed_at"
+      ]
+    },
+    "OtlpTraceSummary": {
+      "type": "object",
+      "required": [
+        "trace_id",
+        "service_name",
+        "root_span",
+        "total_duration_ms",
+        "has_error",
+        "started_at",
+        "spans"
+      ]
     }
   }
 }

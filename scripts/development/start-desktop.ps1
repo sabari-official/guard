@@ -15,6 +15,22 @@ if (-not $env:CARGO_TARGET_DIR) {
 
 Push-Location $RepoRoot
 try {
+    $RepoEscaped = [regex]::Escape($RepoRoot.Path)
+    $ExistingDev = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+        $_.CommandLine -and (
+            ($_.ProcessName -eq "guardian-desktop.exe" -and $_.CommandLine -match $RepoEscaped) -or
+            ($_.ProcessName -eq "python.exe" -and $_.CommandLine -match "-m guardian\.sidecar") -or
+            ($_.ProcessName -eq "node.exe" -and $_.CommandLine -match $RepoEscaped -and $_.CommandLine -match "vite\\bin\\vite\.js|@tauri-apps\\cli\\tauri\.js")
+        )
+    }
+    if ($ExistingDev) {
+        Write-Host "==> Stopping existing Code-Guardian dev process(es) before restarting..." -ForegroundColor Yellow
+        $ExistingDev | ForEach-Object {
+            Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+        Start-Sleep -Milliseconds 500
+    }
+
     if ($WebOnly) {
         npm run dev:desktop
     }

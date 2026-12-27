@@ -20,14 +20,14 @@ impl Default for TrayPreferences {
 }
 
 pub fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
-    let show_item = MenuItem::with_id(app, "show", "Open Guardian AI", true, None::<&str>)?;
+    let show_item = MenuItem::with_id(app, "show", "Open Guard", true, None::<&str>)?;
     let restart_item = MenuItem::with_id(app, "restart_sidecar", "Restart Engine", true, None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, "quit", "Quit Guardian AI", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "Quit Guard", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show_item, &restart_item, &quit_item])?;
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
-        .tooltip("Guardian AI — Running locally")
+        .tooltip("Guard — Running locally")
         .show_menu_on_left_click(false)
         .on_menu_event(|app_handle, event| match event.id.as_ref() {
             "show" => reveal_main_window(app_handle),

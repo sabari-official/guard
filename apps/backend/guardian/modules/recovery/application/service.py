@@ -23,6 +23,11 @@ from guardian.modules.incidents.application.service import IncidentService
 from guardian.modules.projects.application.schemas import VersioningMode
 from guardian.modules.projects.application.service import ProjectService
 from guardian.modules.repair_planning.application.schemas import (
+    GitBranchItem,
+    GitChangedFileItem,
+    GitCommitItem,
+    GitDiffResponse,
+    ProjectGitOverviewResponse,
     RecoveryPointSummary,
     RepairDetailResponse,
     VersionRecordSummary,
@@ -244,6 +249,110 @@ class RecoveryService:
         if self._repo.get_repair(repair_id) is None:
             raise NotFoundError(f"Repair package '{repair_id}' was not found.")
         return [to_recovery_summary(rp) for rp in self._repo.list_recovery_points(repair_id)]
+
+    def get_project_git_overview(
+        self,
+        project_id: str,
+        *,
+        limit: int = 25,
+    ) -> ProjectGitOverviewResponse:
+        """Return read-only Git file changes, commit history, branches/tags, and Guard versions."""
+        project = self._projects.get_project(project_id)
+        project_root = Path(project.root_path)
+        status = self._git.inspect_status(project_root)
+        versions = self.list_project_versions(project_id)
+        if not status.is_git_repo:
+            return ProjectGitOverviewResponse(
+                project_id=project_id,
+                is_git_repo=False,
+                branch=None,
+                head_commit=None,
+                is_dirty=False,
+                changed_files=[],
+                commits=[],
+                branches=[],
+                tags=[],
+                guardian_versions=versions,
+            )
+
+        changed_files = [
+            GitChangedFileItem(
+                path=entry.path,
+                status=entry.status,
+                previous_path=entry.previous_path,
+                staged=entry.staged,
+                unstaged=entry.unstaged,
+                additions=entry.additions,
+                deletions=entry.deletions,
+            )
+            for entry in self._git.inspect_workspace_changes(project_root)
+        ]
+        branches_raw, tags = self._git.list_branches_and_tags(project_root)
+        branches = [
+            GitBranchItem(name=b.name, commit_sha=b.commit_sha, is_current=b.is_current)
+            for b in branches_raw
+        ]
+        commits = [
+            GitCommitItem(
+                sha=c.sha,
+                short_sha=c.short_sha,
+                author_name=c.author_name,
+                authored_at=c.authored_at,
+                subject=c.subject,
+                refs=c.refs,
+                is_guardian_commit=c.is_guardian_commit,
+                files_changed=c.files_changed,
+                insertions=c.insertions,
+                deletions=c.deletions,
+                files=[
+                    GitChangedFileItem(
+                        path=f.path,
+                        status=f.status,
+                        previous_path=f.previous_path,
+                        staged=f.staged,
+                        unstaged=f.unstaged,
+                        additions=f.additions,
+                        deletions=f.deletions,
+                    )
+                    for f in c.files
+                ],
+            )
+            for c in self._git.list_commits(project_root, limit=limit)
+        ]
+        return ProjectGitOverviewResponse(
+            project_id=project_id,
+            is_git_repo=True,
+            branch=status.branch,
+            head_commit=status.commit,
+            is_dirty=len(changed_files) > 0 or status.is_dirty,
+            changed_files=changed_files,
+            commits=commits,
+            branches=branches,
+            tags=tags,
+            guardian_versions=versions,
+        )
+
+    def get_project_git_diff(
+        self,
+        project_id: str,
+        *,
+        commit_sha: str | None = None,
+        file_path: str | None = None,
+    ) -> GitDiffResponse:
+        """Return secret-redacted confined diff for working tree, file, or commit."""
+        project = self._projects.get_project(project_id)
+        project_root = Path(project.root_path)
+        result = self._git.inspect_file_or_commit_diff(
+            project_root,
+            commit_sha=commit_sha,
+            file_path=file_path,
+        )
+        return GitDiffResponse(
+            target=result.target,
+            file_path=result.file_path,
+            diff_text=result.diff_text,
+            truncated=result.truncated,
+        )
 
     @staticmethod
     def _to_version_summary(rec: VersionRecord) -> VersionRecordSummary:

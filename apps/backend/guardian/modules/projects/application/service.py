@@ -77,6 +77,7 @@ def _discovery_to_schema(result: DiscoveryResult) -> ProjectDiscoverySummary:
         languages=result.languages,
         manifests=result.manifests,
         suggested_commands=result.suggested_commands,
+        discovered_ports=result.discovered_ports,
         detected_log_paths=result.detected_log_paths,
         has_virtualenv=result.has_virtualenv,
         has_node_modules=result.has_node_modules,
@@ -157,7 +158,7 @@ class ProjectService:
         canonical_root = validate_project_root(payload.root_path)
         root_str = str(canonical_root)
         if self._repo.get_by_root_path(root_str) is not None:
-            raise ConflictError("This project folder is already registered in Guardian AI.")
+            raise ConflictError("This project folder is already registered in Guard.")
 
         now = datetime.now(UTC)
         project_id = str(uuid4())
@@ -270,6 +271,14 @@ class ProjectService:
         record.discovery_summary_json = discovery_schema.model_dump_json()
         record.last_discovered_at = now
         record.updated_at = now
+
+        if record.controls is not None and discovery_schema.suggested_commands:
+            sandbox_cfg = SandboxControls.model_validate(json.loads(record.controls.sandbox_json))
+            if not sandbox_cfg.allowed_commands:
+                sandbox_cfg.allowed_commands = list(discovery_schema.suggested_commands)
+                record.controls.sandbox_json = sandbox_cfg.model_dump_json()
+                record.controls.updated_at = now
+
         snapshot = WorkspaceSnapshotRecord(
             id=str(uuid4()),
             project_id=record.id,

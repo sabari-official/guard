@@ -43,6 +43,31 @@ from guardian.modules.repair_planning.application.schemas import (
 from guardian.modules.repair_planning.application.service import RepairPlanningService
 from guardian.modules.reproduction.application.planner import ReproductionPlanner
 from guardian.modules.sandbox.infrastructure.backends import SandboxBackend
+from guardian.modules.verification.application.schemas import VerificationRunSummary
+
+
+def _format_sandbox_failure_feedback(
+    *,
+    previous_diff: str,
+    verification: VerificationRunSummary,
+) -> str:
+    """Format bounded, secret-redacted sandbox verification failure details for patch retry."""
+    stderr_lines = [ln for ln in verification.stderr_excerpt.splitlines() if ln.strip()][-15:]
+    stdout_lines = [ln for ln in verification.stdout_excerpt.splitlines() if ln.strip()][-15:]
+    parts = [
+        f"Command: {verification.command}",
+        f"Status: {verification.status} (exit_code={verification.exit_code}, "
+        f"passed={verification.passed_count}, failed={verification.failed_count})",
+        "Previous diff:",
+        previous_diff[:1600],
+    ]
+    if stderr_lines:
+        parts.append("Stderr tail:")
+        parts.extend(stderr_lines)
+    if stdout_lines:
+        parts.append("Stdout tail:")
+        parts.extend(stdout_lines)
+    return redact_text("\n".join(parts))[:3200]
 
 
 def _to_run_summary(record: AgentRunRecord) -> OrchestrationRunSummary:
@@ -285,11 +310,12 @@ class AiOrchestrationService:
         ):
             risk_class: RiskClass = repair_step.risk_hint or "low"
             try:
-                created_repair = RepairPlanningService(
+                repair_service = RepairPlanningService(
                     self._session,
                     settings=self._settings,
                     sandbox_backend=self._sandbox_backend,
-                ).create_repair_package(
+                )
+                created_repair = repair_service.create_repair_package(
                     project.id,
                     CreateRepairPackageRequest(
                         incident_id=incident_id,
@@ -302,6 +328,53 @@ class AiOrchestrationService:
                     ),
                     correlation_id=correlation_id,
                 )
+
+                # Closed-loop sandbox self-correction: if candidate failed tests/build in
+                # isolated sandbox, feed redacted failure output back to repair role (max 2x).
+                refinement_attempt = 0
+                max_refinements = 2
+                last_diff = repair_step.proposed_diff
+                while (
+                    created_repair.repair.status == "failed"
+                    and created_repair.verification_run is not None
+                    and created_repair.verification_run.status == "failed"
+                    and refinement_attempt < max_refinements
+                    and self._quotas.has_daily_quota_remaining(
+                        project_id=project.id,
+                        policy=controls.ai_policy,
+                    )
+                ):
+                    refinement_attempt += 1
+                    feedback = _format_sandbox_failure_feedback(
+                        previous_diff=last_diff,
+                        verification=created_repair.verification_run,
+                    )
+                    refined_step, refined_routed = execute_role_step(
+                        role="repair",
+                        context=context,
+                        fingerprint=detail.incident.fingerprint,
+                        prior_steps=executed_steps,
+                        router=self._router,
+                        validator=self._validator,
+                        repair_feedback=feedback,
+                    )
+                    if (
+                        refined_step is None
+                        or refined_routed.completion is None
+                        or not refined_step.proposed_diff
+                        or refined_step.proposed_diff.strip() == last_diff.strip()
+                    ):
+                        break
+                    executed_steps.append(refined_step)
+                    last_diff = refined_step.proposed_diff
+                    created_repair = repair_service.refine_and_verify_repair(
+                        created_repair.repair.id,
+                        diff_text=refined_step.proposed_diff,
+                        rationale=refined_step.summary[:480] or "AI-refined candidate repair",
+                        risk_class=refined_step.risk_hint or risk_class,
+                        correlation_id=correlation_id,
+                    )
+
                 generated_repair_id = created_repair.repair.id
                 generated_repair_status = created_repair.repair.status
             except GuardianError as exc:

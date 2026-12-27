@@ -31,6 +31,10 @@ def resolve_runtime_auth_token(settings: GuardianSettings) -> str | None:
 def _run_background_tick(app: FastAPI, next_due: dict[str, float]) -> None:
     """Execute due project monitor checks and optional autonomous rule-governed AI pipelines."""
     from guardian.api.dependencies import resolve_effective_settings
+    from guardian.core.resource_limits import (
+        can_autostart_docker_lightweight,
+        read_host_resource_budget,
+    )
     from guardian.infrastructure.encryption.credential_store import (
         InMemorySecretStore,
         SecretStore,
@@ -38,10 +42,12 @@ def _run_background_tick(app: FastAPI, next_due: dict[str, float]) -> None:
     )
     from guardian.modules.ai_orchestration.application.autonomous import AutonomousAiPipeline
     from guardian.modules.monitoring.application.service import MonitoringService
+    from guardian.modules.monitoring.infrastructure.fs_watcher import FileWatcherRegistry
     from guardian.modules.projects.application.service import ProjectService
     from guardian.modules.sandbox.infrastructure.backends import (
-        DockerCliSandboxBackend,
         SandboxBackend,
+        build_sandbox_backend,
+        trigger_docker_daemon_autostart_async,
     )
 
     session_factory = app.state.session_factory
@@ -55,8 +61,8 @@ def _run_background_tick(app: FastAPI, next_due: dict[str, float]) -> None:
         )
         app.state.secret_store = secret_store
     provider_client = getattr(app.state, "provider_client", None)
-    sandbox_backend: SandboxBackend = (
-        getattr(app.state, "sandbox_backend", None) or DockerCliSandboxBackend()
+    sandbox_backend: SandboxBackend = getattr(app.state, "sandbox_backend", None) or (
+        build_sandbox_backend(base_settings)
     )
 
     now = time.monotonic()
@@ -64,7 +70,24 @@ def _run_background_tick(app: FastAPI, next_due: dict[str, float]) -> None:
     try:
         effective_settings = resolve_effective_settings(base_settings, session)
         projects = ProjectService(session).list_projects()
-        monitor_svc = MonitoringService(session)
+        if (
+            effective_settings.sandbox_backend == "docker"
+            and effective_settings.auto_start_docker
+            and effective_settings.app_env != "test"
+            and now >= next_due.get("_docker_autostart", 0.0)
+            and any(p.status == "active" and p.modes.fix_in_sandbox for p in projects)
+        ):
+            next_due["_docker_autostart"] = now + float(
+                effective_settings.docker_autostart_cooldown_sec
+            )
+            budget = read_host_resource_budget()
+            can_start, _ = can_autostart_docker_lightweight(budget)
+            if can_start:
+                trigger_docker_daemon_autostart_async(
+                    cooldown_sec=effective_settings.docker_autostart_cooldown_sec,
+                )
+        watcher_registry: FileWatcherRegistry | None = getattr(app.state, "watcher_registry", None)
+        monitor_svc = MonitoringService(session, watcher_registry=watcher_registry)
         autopilot = AutonomousAiPipeline(
             session,
             settings=effective_settings,
@@ -120,6 +143,41 @@ def build_lifespan(
         app.state.session_factory = create_session_factory(db_engine)
         app.state.on_shutdown_requested = on_shutdown_requested
 
+        from guardian.modules.monitoring.application.schemas import OtlpIngestRequest
+        from guardian.modules.monitoring.application.service import MonitoringService
+        from guardian.modules.monitoring.infrastructure.fs_watcher import FileWatcherRegistry
+        from guardian.modules.monitoring.infrastructure.otlp_receiver import LoopbackOtlpHttpServer
+
+        watcher_registry = getattr(app.state, "watcher_registry", None)
+        if watcher_registry is None and settings.app_env != "test":
+            watcher_registry = FileWatcherRegistry()
+            app.state.watcher_registry = watcher_registry
+
+        otlp_server: LoopbackOtlpHttpServer | None = None
+        if settings.otlp_http_enabled and settings.app_env != "test":
+
+            def _handle_otlp_ingest(items: list[OtlpIngestRequest]) -> int:
+                sess = app.state.session_factory()
+                try:
+                    saved = MonitoringService(sess).ingest_otlp_batch(
+                        items,
+                        correlation_id="otlp-loopback",
+                    )
+                    return len(saved)
+                finally:
+                    sess.close()
+
+            otlp_server = LoopbackOtlpHttpServer(
+                port=settings.otlp_http_port,
+                on_ingest=_handle_otlp_ingest,
+            )
+            try:
+                otlp_server.start()
+                app.state.otlp_server = otlp_server
+            except OSError as exc:
+                logger.warning("Could not bind loopback OTLP/HTTP listener: %s", exc)
+                otlp_server = None
+
         bg_task: asyncio.Task[None] | None = None
         if settings.app_env != "test":
             bg_task = asyncio.create_task(_background_worker_loop(app))
@@ -130,6 +188,10 @@ def build_lifespan(
                 bg_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await bg_task
+            if otlp_server is not None:
+                otlp_server.stop()
+            if watcher_registry is not None:
+                watcher_registry.stop_all()
             db_engine.dispose()
 
     return lifespan

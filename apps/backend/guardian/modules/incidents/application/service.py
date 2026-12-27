@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import cast
 
 from sqlalchemy.orm import Session
@@ -16,6 +17,7 @@ from guardian.infrastructure.database.models import (
     IncidentRecord,
     ObservationRecord,
 )
+from guardian.modules.diagnosis.domain.change_delta import collect_change_delta_summary
 from guardian.modules.incidents.application.schemas import (
     AuditEventSummary,
     EvidenceItemSummary,
@@ -99,6 +101,9 @@ class IncidentService:
         observations: list[ObservationRecord],
         schedule: ScheduleControls,
         correlation_id: str,
+        project_root: Path | None = None,
+        protected_core_files: list[str] | None = None,
+        recent_fs_events: list[str] | None = None,
     ) -> list[IncidentSummary]:
         """Evaluate warning/error/critical observations with anti-flap & deduplication."""
         touched: dict[str, IncidentRecord] = {}
@@ -113,7 +118,15 @@ class IncidentService:
                 signal_key=obs.signal_key,
                 since=window_start,
             )
-            if obs.severity != "critical" and recent_count < schedule.anti_flap_failures:
+            is_deterministic_disk_flaw = obs.collector in {
+                "static_code_analysis",
+                "dependency_health",
+            }
+            if (
+                obs.severity != "critical"
+                and not is_deterministic_disk_flaw
+                and recent_count < schedule.anti_flap_failures
+            ):
                 continue
 
             fingerprint = compute_incident_fingerprint(project_id, obs.signal_key)
@@ -134,6 +147,33 @@ class IncidentService:
                 correlation_id=correlation_id,
             )
             touched[incident.id] = incident
+
+        if touched and project_root is not None:
+            delta = collect_change_delta_summary(
+                project_root,
+                protected_core_files=protected_core_files,
+                recent_fs_events=recent_fs_events,
+            )
+            if delta is not None:
+                delta_text = delta.to_evidence_text()
+                if delta_text:
+                    for inc in touched.values():
+                        existing_ev = self._repo.list_evidence_for_incident(inc.id)
+                        if any(ev.source_type == "change_delta" for ev in existing_ev):
+                            continue
+                        self._repo.attach_evidence_to_incident(
+                            incident_id=inc.id,
+                            project_id=project_id,
+                            source_type="change_delta",
+                            origin="git_diff_stat",
+                            content_text=delta_text,
+                            metadata={
+                                "branch": delta.branch,
+                                "changed_files": delta.changed_files,
+                                "manifest_changes": delta.manifest_changes,
+                            },
+                            observed_at=datetime.now(UTC),
+                        )
 
         return [_to_incident_summary(rec) for rec in touched.values()]
 

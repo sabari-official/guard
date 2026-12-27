@@ -170,6 +170,46 @@ class IncidentRepository:
         self._session.commit()
         return incident
 
+    def attach_evidence_to_incident(
+        self,
+        *,
+        incident_id: str,
+        project_id: str,
+        source_type: str,
+        origin: str,
+        content_text: str,
+        metadata: dict[str, object],
+        observed_at: datetime,
+    ) -> EvidenceItemRecord:
+        """Attach supplemental redacted evidence (e.g. change_delta) without altering count."""
+        now = datetime.now(UTC)
+        redacted_content = redact_text(content_text)[:8192]
+        integrity_hash = hashlib.sha256(redacted_content.encode("utf-8")).hexdigest()
+
+        evidence = EvidenceItemRecord(
+            id=str(uuid4()),
+            project_id=project_id,
+            source_type=source_type,
+            origin=origin,
+            observed_at=observed_at,
+            redacted=True,
+            integrity_sha256=integrity_hash,
+            content_text=redacted_content,
+            metadata_json=json.dumps(redact_value(metadata)),
+        )
+        self._session.add(evidence)
+        self._session.flush()
+        self._session.add(
+            IncidentEvidenceRecord(
+                incident_id=incident_id,
+                evidence_id=evidence.id,
+                linked_at=now,
+            )
+        )
+        self._session.commit()
+        self._session.refresh(evidence)
+        return evidence
+
     def save_transition(
         self,
         *,

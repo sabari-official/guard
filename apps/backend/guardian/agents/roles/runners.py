@@ -16,6 +16,7 @@ def build_role_user_prompt(
     role: AgentRole,
     context: MinimizedContext,
     prior_steps: list[AgentRoleOutput],
+    repair_feedback: str | None = None,
 ) -> str:
     """Build bounded user prompt including allowed evidence IDs and prior role summaries."""
     prior_payload = [
@@ -33,13 +34,19 @@ def build_role_user_prompt(
         if role == "repair"
         else ""
     )
+    feedback_section = (
+        f"\nPrevious Sandbox Failure Feedback (revise proposed_diff to fix):\n{repair_feedback}\n"
+        if repair_feedback
+        else ""
+    )
     return (
         f"Role: {role}\n"
         f"Incident ID: {context.incident_id}\n"
         f"Allowed evidence_refs: {sorted(context.allowed_evidence_ids)}\n"
         f"Prior steps JSON: {json.dumps(prior_payload)}\n"
         "Redacted Observations:\n"
-        f"{context.prompt_text}\n\n"
+        f"{context.prompt_text}\n"
+        f"{feedback_section}\n"
         "Respond with one JSON object containing keys: task_id, incident_id, role, summary, "
         f"claims, evidence_refs, alternatives, confidence, recommended_next_step, limitations."
         f"{repair_keys}"
@@ -54,10 +61,16 @@ def execute_role_step(
     prior_steps: list[AgentRoleOutput],
     router: FreeProviderRouter,
     validator: StructuredOutputValidator,
+    repair_feedback: str | None = None,
 ) -> tuple[AgentRoleOutput | None, RoutedCompletion]:
     """Execute one bounded agent role via FreeProviderRouter and verify grounding."""
     spec = ROLE_SPECS[role]
-    user_prompt = build_role_user_prompt(role=role, context=context, prior_steps=prior_steps)
+    user_prompt = build_role_user_prompt(
+        role=role,
+        context=context,
+        prior_steps=prior_steps,
+        repair_feedback=repair_feedback,
+    )
     routed = router.complete_with_failover(
         project_id=context.project_id,
         incident_id=context.incident_id,

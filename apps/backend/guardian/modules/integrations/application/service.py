@@ -9,7 +9,7 @@ import time
 from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import cast
+from typing import Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.orm import Session
@@ -26,9 +26,13 @@ from guardian.modules.diagnosis.application.service import DiagnosisService
 from guardian.modules.guardian_health.application.service import GuardianHealthService
 from guardian.modules.incidents.application.service import IncidentService
 from guardian.modules.integrations.application.schemas import (
+    CommonIdeConfigResponse,
     IdeClientId,
     IdeClientInfo,
     IdeConfigSnippetResponse,
+    McpGatewayStatusResponse,
+    McpProjectStatusItem,
+    McpToolInfo,
     McpToolInvokeRequest,
     McpToolInvokeResponse,
     McpToolScope,
@@ -210,6 +214,93 @@ class McpGatewayService:
 
     def list_ide_clients(self) -> list[IdeClientInfo]:
         return list(_IDE_CLIENTS.values())
+
+    def _list_project_mcp_statuses(self) -> list[McpProjectStatusItem]:
+        items: list[McpProjectStatusItem] = []
+        for proj in self._projects.list_projects():
+            controls = self._projects.get_controls(proj.id)
+            scopes_dict = controls.mcp.scopes.model_dump()
+            enabled_scopes = cast(
+                list[McpToolScope],
+                [scope for scope, active in scopes_dict.items() if active],
+            )
+            items.append(
+                McpProjectStatusItem(
+                    project_id=proj.id,
+                    project_name=proj.name,
+                    root_path=proj.root_path,
+                    mcp_enabled=controls.mcp.mcp_enabled,
+                    enabled_scopes=enabled_scopes,
+                )
+            )
+        return items
+
+    def get_gateway_status(self) -> McpGatewayStatusResponse:
+        project_statuses = self._list_project_mcp_statuses()
+        opted_in = sum(1 for item in project_statuses if item.mcp_enabled)
+        return McpGatewayStatusResponse(
+            gateway_ready=True,
+            transport="stdio",
+            readonly_tools=[
+                McpToolInfo(name=td.name, scope=td.scope, description=td.description)
+                for td in READONLY_MCP_TOOLS.values()
+            ],
+            projects=project_statuses,
+            clients=self.list_ide_clients(),
+            opted_in_project_count=opted_in,
+            total_project_count=len(project_statuses),
+        )
+
+    def generate_common_ide_config(
+        self,
+        client_id: IdeClientId,
+        *,
+        project_id: str | None = None,
+    ) -> CommonIdeConfigResponse:
+        """Generate secret-free Common (multi-project) or project-scoped IDE MCP config."""
+        info = _IDE_CLIENTS[client_id]
+        project_statuses = self._list_project_mcp_statuses()
+        opted_in = sum(1 for item in project_statuses if item.mcp_enabled)
+
+        base_url = f"http://{self._settings.host}:{self._settings.port}"
+        if project_id:
+            project = self._projects.get_project(project_id)
+            server_entry: dict[str, object] = {
+                "command": sys.executable,
+                "args": ["-m", "guardian_mcp.server", "--project-id", project.id],
+                "env": {
+                    "GUARDIAN_API_BASE_URL": base_url,
+                    "GUARDIAN_PROJECT_ID": project.id,
+                },
+            }
+            scope_mode: Literal["common", "project"] = "project"
+            resolved_pid: str | None = project.id
+        else:
+            server_entry = {
+                "command": sys.executable,
+                "args": ["-m", "guardian_mcp.server"],
+                "env": {
+                    "GUARDIAN_API_BASE_URL": base_url,
+                },
+            }
+            scope_mode = "common"
+            resolved_pid = None
+
+        wrapper_key = "servers" if client_id == "vscode" else "mcpServers"
+        config_obj = {wrapper_key: {"guardian": server_entry}}
+
+        return CommonIdeConfigResponse(
+            scope_mode=scope_mode,
+            project_id=resolved_pid,
+            client_id=client_id,
+            display_name=info.display_name,
+            transport=info.transport,
+            config_path_hint=info.config_path_hint,
+            config_json=json.dumps(config_obj, indent=2),
+            opted_in_project_count=opted_in,
+            total_project_count=len(project_statuses),
+            projects=project_statuses,
+        )
 
     def generate_ide_config(
         self,

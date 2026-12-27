@@ -188,6 +188,13 @@ class RepairPlanningService:
 
         baseline_fp = compute_repair_baseline_fingerprint(project_root, affected_files)
         patch_sha256 = hashlib.sha256(payload.diff_text.encode("utf-8")).hexdigest()
+        existing = self._repo.find_active_repair_by_hash(
+            project_id=project_id,
+            incident_id=payload.incident_id,
+            patch_sha256=patch_sha256,
+        )
+        if existing is not None:
+            return self.get_repair_detail(existing.id)
         initial_status = "recommend_only" if recommend_only else "planned"
         rollback_plan = (
             f"Pre-apply byte-for-byte snapshot + {controls.versioning.versioning_mode}; "
@@ -247,6 +254,99 @@ class RepairPlanningService:
                 correlation_id=correlation_id,
             )
 
+        return self.get_repair_detail(repair.id)
+
+    def refine_and_verify_repair(
+        self,
+        repair_id: str,
+        *,
+        diff_text: str,
+        rationale: str,
+        risk_class: RiskClass = "low",
+        correlation_id: str = "-",
+    ) -> RepairDetailResponse:
+        """Validate a refined candidate patch, verify it in sandbox, and attach revision."""
+        repair = self._repo.get_repair(repair_id)
+        if repair is None:
+            raise NotFoundError(f"Repair package '{repair_id}' was not found.")
+        prev_patch = self._repo.get_latest_patch(repair_id)
+
+        project = self._projects.get_project(repair.project_id)
+        controls = self._projects.get_controls(repair.project_id)
+        incident_detail = self._incidents.get_incident_detail(repair.incident_id)
+
+        affected_files = self._policy.validate_candidate_diff(
+            diff_text,
+            protected_core_files=project.protected_core_files,
+            max_files_changed=controls.sandbox.max_files_changed,
+            max_lines_changed=controls.sandbox.max_lines_changed,
+        )
+        lines_changed = count_changed_diff_lines(diff_text)
+        effective_risk, recommend_only, _risk_reason = classify_repair_risk(
+            requested_risk=risk_class,
+            affected_files=affected_files,
+            diff_text=diff_text,
+            max_auto_risk=controls.sandbox.max_auto_risk,
+        )
+
+        project_root = Path(project.root_path)
+        base_files: dict[str, str | None] = {}
+        for rel in affected_files:
+            resolved = resolve_confined_path(project_root, rel)
+            base_files[rel] = (
+                resolved.read_text(encoding="utf-8", errors="replace")
+                if resolved.is_file()
+                else None
+            )
+        baseline_fp = compute_repair_baseline_fingerprint(project_root, affected_files)
+        patch_sha256 = hashlib.sha256(diff_text.encode("utf-8")).hexdigest()
+
+        ver_run_id: str | None = None
+        next_status: RepairStatus = "recommend_only" if recommend_only else "failed"
+        if (
+            not recommend_only
+            and not controls.modes.monitoring_only
+            and controls.modes.fix_in_sandbox
+            and controls.sandbox.allowed_commands
+        ):
+            ver_run = self._verifier.run_verification(
+                project.id,
+                VerificationRunRequest(
+                    incident_id=repair.incident_id,
+                    candidate_diff=diff_text,
+                ),
+                correlation_id=correlation_id,
+            )
+            ver_run_id = ver_run.id
+            if ver_run.status == "passed" or not controls.sandbox.strict_verification_gate:
+                next_status = "awaiting_approval"
+            else:
+                next_status = "failed"
+        elif not recommend_only and not controls.sandbox.strict_verification_gate:
+            next_status = "awaiting_approval"
+
+        self._repo.add_refined_patch(
+            repair=repair,
+            patch_sha256=patch_sha256,
+            diff_text=diff_text,
+            base_files=base_files,
+            affected_files=affected_files,
+            files_changed=len(affected_files),
+            lines_changed=lines_changed,
+            risk_class=effective_risk,
+            rationale=rationale,
+            parent_patch_sha256=prev_patch.patch_sha256 if prev_patch else None,
+            baseline_fingerprint_sha256=baseline_fp,
+            verification_run_id=ver_run_id,
+            status=next_status,
+            correlation_id=correlation_id,
+        )
+        if next_status == "awaiting_approval":
+            self._advance_incident_for_review(
+                incident_id=repair.incident_id,
+                current_status=incident_detail.incident.status,
+                correlation_id=correlation_id,
+            )
         return self.get_repair_detail(repair.id)
 
     def _advance_incident_for_review(

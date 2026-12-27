@@ -1,4 +1,5 @@
 import type { ReactElement } from "react";
+import type { SandboxBackendMode } from "@guardian/shared-types";
 
 interface StatusFooterBarProps {
   healthy: boolean;
@@ -7,6 +8,8 @@ interface StatusFooterBarProps {
   projectCount: number;
   openIncidents: number;
   sandboxPaused: boolean;
+  dockerReady?: boolean;
+  sandboxBackend?: SandboxBackendMode;
   hostSummary: string;
   onOpenPalette: () => void;
 }
@@ -18,33 +21,43 @@ export function StatusFooterBar({
   projectCount,
   openIncidents,
   sandboxPaused,
+  dockerReady = true,
+  sandboxBackend = "docker",
   hostSummary,
   onOpenPalette,
 }: StatusFooterBarProps): ReactElement {
+  const sandboxLabel = sandboxPaused
+    ? "Paused"
+    : sandboxBackend === "local_worktree"
+      ? "Local Worktree"
+      : sandboxBackend === "static_only"
+        ? "Static Only"
+        : dockerReady
+          ? "Docker Ready"
+          : "Docker (On-Demand)";
+  const sandboxTone =
+    sandboxPaused || (sandboxBackend === "docker" && !dockerReady) ? "tone-amber" : "tone-mint";
+
   return (
-    <footer className="workbench-statusbar" aria-label="Guardian status bar">
+    <footer className="workbench-statusbar" aria-label="Guard status bar">
       <div className="statusbar-group">
         <span className={`statusbar-segment ${healthy ? "tone-mint" : "tone-amber"}`}>
           <span className={`status-pip ${healthy ? "mint" : "amber"}`} aria-hidden="true" />
           Engine {healthy ? "Nominal" : "Attention"}
         </span>
-        <span className="statusbar-segment mono-num">
-          {paidAllowed ? "Paid Unverified" : "₹0 Free-Only Guard"}
-        </span>
+        <span className="statusbar-segment">{paidAllowed ? "Paid route" : "Free-only guard"}</span>
         <span className="statusbar-segment">
-          {aiEnabled ? "AI: Free Tier Ready" : "AI: Disabled (Local Deterministic)"}
+          {aiEnabled ? "AI: free tier ready" : "AI: off (deterministic)"}
         </span>
       </div>
 
       <div className="statusbar-group">
         <span className="statusbar-segment mono-num">Projects: {String(projectCount)}</span>
         <span className={`statusbar-segment mono-num ${openIncidents > 0 ? "tone-coral" : ""}`}>
-          Open Incidents: {String(openIncidents)}
+          Open incidents: {String(openIncidents)}
         </span>
-        <span className={`statusbar-segment ${sandboxPaused ? "tone-amber" : "tone-mint"}`}>
-          Sandbox: {sandboxPaused ? "Paused" : "Ready"}
-        </span>
-        <span className="statusbar-segment mono-num">{hostSummary}</span>
+        <span className={`statusbar-segment ${sandboxTone}`}>Sandbox: {sandboxLabel}</span>
+        <span className={`statusbar-segment mono-num statusbar-host`}>{hostSummary}</span>
         <button
           type="button"
           className="statusbar-btn"

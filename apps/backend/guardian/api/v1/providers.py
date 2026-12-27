@@ -222,6 +222,8 @@ async def list_provider_usage(
             provider_name=cast(ProviderName, row.provider_name),
             model_id=row.model_id,
             outcome=row.outcome,
+            prompt_tokens=row.prompt_tokens,
+            completion_tokens=row.completion_tokens,
             billing_verified_zero=row.billing_verified_zero,
             latency_ms=row.latency_ms,
             created_at=row.created_at,

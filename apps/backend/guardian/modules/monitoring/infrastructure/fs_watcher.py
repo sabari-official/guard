@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections import deque
 from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
@@ -82,3 +83,71 @@ class ProjectFileWatcher:
     def stop(self) -> None:
         self._observer.stop()
         self._observer.join(timeout=3.0)
+
+
+class FileWatcherRegistry:
+    """Thread-safe registry managing per-project watchdog observers."""
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._watchers: dict[str, tuple[tuple[str, tuple[str, ...]], ProjectFileWatcher]] = {}
+
+    def sync_project(
+        self,
+        *,
+        project_id: str,
+        project_root: Path,
+        ignored_patterns: list[str],
+        enabled: bool,
+    ) -> None:
+        """Ensure an active watcher matches project config, or stop it if disabled."""
+        if not enabled or not project_root.is_dir():
+            self.stop_project(project_id)
+            return
+
+        config_key = (str(project_root.resolve()), tuple(ignored_patterns))
+        with self._lock:
+            existing = self._watchers.get(project_id)
+            if existing is not None and existing[0] == config_key:
+                return
+            if existing is not None:
+                with contextlib.suppress(Exception):
+                    existing[1].stop()
+                self._watchers.pop(project_id, None)
+
+            watcher = ProjectFileWatcher(project_root, ignored_patterns)
+            try:
+                watcher.start()
+            except Exception:
+                return
+            self._watchers[project_id] = (config_key, watcher)
+
+    def drain_events(self, project_id: str) -> list[str]:
+        """Return and clear pending filesystem events for one project."""
+        with self._lock:
+            entry = self._watchers.get(project_id)
+        if entry is None:
+            return []
+        return entry[1].drain_events()
+
+    def stop_project(self, project_id: str) -> None:
+        """Stop and remove the watcher for one project if present."""
+        with self._lock:
+            entry = self._watchers.pop(project_id, None)
+        if entry is not None:
+            with contextlib.suppress(Exception):
+                entry[1].stop()
+
+    def stop_all(self) -> None:
+        """Stop all active project file watchers during graceful shutdown."""
+        with self._lock:
+            entries = list(self._watchers.values())
+            self._watchers.clear()
+        for _cfg, watcher in entries:
+            with contextlib.suppress(Exception):
+                watcher.stop()
+
+    def active_project_ids(self) -> list[str]:
+        """Return project IDs with running watchers."""
+        with self._lock:
+            return list(self._watchers.keys())

@@ -44,8 +44,7 @@ export function AnalyticsAndKnowledgePanel({
           <div>
             <h3>{title}</h3>
             <p className="subtitle">
-              Structured incident memory (no vector DB), operational reliability KPIs, and
-              secret-redacted diagnostic export
+              Reliability metrics, past incident memory, and diagnostic export
             </p>
           </div>
           <div className="inline-form">
@@ -95,13 +94,13 @@ export function AnalyticsAndKnowledgePanel({
             </div>
             <div className="status-card">
               <div className="status-row">
-                <span>Free AI Calls (₹0)</span>
+                <span>AI Calls Used</span>
                 <strong>{metrics.ai_calls_succeeded}</strong>
               </div>
               <div className="status-row">
-                <span>Billing Policy Verified</span>
+                <span>Cost Guard</span>
                 <span className="badge ok">
-                  {metrics.billing_verified_zero ? "₹0 Verified" : "Check Policy"}
+                  {metrics.billing_verified_zero ? "Free Tier Only" : "Check Policy"}
                 </span>
               </div>
             </div>

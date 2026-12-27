@@ -28,7 +28,10 @@ export function MeterBar({
         aria-valuemax={100}
         aria-valuenow={Math.round(clamped)}
       >
-        <div className={`meter-fill ${tone}`} style={{ width: `${String(clamped)}%` }} />
+        <div
+          className={`meter-fill ${tone}`}
+          style={{ transform: `scaleX(${String(clamped / 100)})` }}
+        />
       </div>
     </div>
   );

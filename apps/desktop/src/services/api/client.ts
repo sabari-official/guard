@@ -4,10 +4,12 @@ import type {
   AppPreferencesUpdate,
   AuditEventSummary,
   CommonDashboardSummary,
+  CommonIdeConfigResponse,
   DiagnosticBundleExportResponse,
   DiagnosisSummary,
   DockerEnvironmentStatus,
   ErrorResponse,
+  GitDiffResponse,
   GuardianSelfHealth,
   HealthResponse,
   HostResourceBudget,
@@ -18,20 +20,26 @@ import type {
   IncidentSummary,
   IncidentTimelineResponse,
   KnowledgeEntrySummary,
+  McpGatewayStatusResponse,
+  McpToolInvokeRequest,
+  McpToolInvokeResponse,
   MonitoredResourceSummary,
   MonitoringCheckResponse,
   ObservationSummary,
   OperationalMetricsSummary,
   OrchestrationRunSummary,
+  OtlpTraceSummary,
   ProjectControls,
   ProjectControlsUpdate,
   ProjectCreateRequest,
   ProjectDashboardSummary,
+  ProjectGitOverviewResponse,
   ProjectSummary,
   ProjectUpdateRequest,
   ProviderHarnessTestResponse,
   ProviderName,
   ProvidersStatusResponse,
+  ProviderUsageSummary,
   RebaseResultSummary,
   RepairDetailResponse,
   RepairPlanSummary,
@@ -101,6 +109,9 @@ async function requestJson<T>(
   const safeOrigin = resolveLoopbackBaseUrl(options.baseUrl ?? defaultOrigin);
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
+  if (typeof init.body === "string" && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
   if (options.authToken) {
     headers.set("Authorization", `Bearer ${options.authToken}`);
   }
@@ -297,6 +308,18 @@ export async function fetchProjectObservations(
   );
 }
 
+export async function fetchProjectTraces(
+  projectId: string,
+  limit = 15,
+  options: ApiRequestOptions = {},
+): Promise<OtlpTraceSummary[]> {
+  return requestJson<OtlpTraceSummary[]>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/monitoring/traces?limit=${String(limit)}`,
+    { method: "GET" },
+    options,
+  );
+}
+
 export async function fetchSelfHealth(
   options: ApiRequestOptions = {},
 ): Promise<GuardianSelfHealth> {
@@ -410,6 +433,22 @@ export async function testProviderConnection(
   return requestJson<ProviderHarnessTestResponse>(
     `/api/v1/providers/${encodeURIComponent(provider)}/test`,
     { method: "POST" },
+    options,
+  );
+}
+
+export async function fetchProviderUsage(
+  projectId?: string,
+  limit = 50,
+  options: ApiRequestOptions = {},
+): Promise<ProviderUsageSummary[]> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (projectId) {
+    params.set("project_id", projectId);
+  }
+  return requestJson<ProviderUsageSummary[]>(
+    `/api/v1/providers/usage?${params.toString()}`,
+    { method: "GET" },
     options,
   );
 }
@@ -600,6 +639,38 @@ export async function fetchProjectVersions(
   );
 }
 
+export async function fetchProjectGitOverview(
+  projectId: string,
+  limit = 25,
+  options: ApiRequestOptions = {},
+): Promise<ProjectGitOverviewResponse> {
+  return requestJson<ProjectGitOverviewResponse>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/git/overview?limit=${String(limit)}`,
+    { method: "GET" },
+    options,
+  );
+}
+
+export async function fetchProjectGitDiff(
+  projectId: string,
+  params: { commitSha?: string | null; filePath?: string | null } = {},
+  options: ApiRequestOptions = {},
+): Promise<GitDiffResponse> {
+  const search = new URLSearchParams();
+  if (params.commitSha) {
+    search.set("commit_sha", params.commitSha);
+  }
+  if (params.filePath) {
+    search.set("file_path", params.filePath);
+  }
+  const suffix = search.size > 0 ? `?${search.toString()}` : "";
+  return requestJson<GitDiffResponse>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/git/diff${suffix}`,
+    { method: "GET" },
+    options,
+  );
+}
+
 export async function fetchIdeClients(options: ApiRequestOptions = {}): Promise<IdeClientInfo[]> {
   return requestJson<IdeClientInfo[]>(
     "/api/v1/integrations/ide-clients",
@@ -616,6 +687,46 @@ export async function fetchIdeMcpConfig(
   return requestJson<IdeConfigSnippetResponse>(
     `/api/v1/projects/${encodeURIComponent(projectId)}/integrations/ide-config?client_id=${encodeURIComponent(clientId)}`,
     { method: "GET" },
+    options,
+  );
+}
+
+export async function fetchCommonIdeConfig(
+  clientId: IdeClientId,
+  projectId?: string | null,
+  options: ApiRequestOptions = {},
+): Promise<CommonIdeConfigResponse> {
+  const sp = new URLSearchParams({ client_id: clientId });
+  if (projectId) {
+    sp.set("project_id", projectId);
+  }
+  return requestJson<CommonIdeConfigResponse>(
+    `/api/v1/integrations/ide-config?${sp.toString()}`,
+    { method: "GET" },
+    options,
+  );
+}
+
+export async function fetchMcpGatewayStatus(
+  options: ApiRequestOptions = {},
+): Promise<McpGatewayStatusResponse> {
+  return requestJson<McpGatewayStatusResponse>(
+    "/api/v1/integrations/mcp/status",
+    { method: "GET" },
+    options,
+  );
+}
+
+export async function invokeMcpTool(
+  payload: McpToolInvokeRequest,
+  options: ApiRequestOptions = {},
+): Promise<McpToolInvokeResponse> {
+  return requestJson<McpToolInvokeResponse>(
+    "/api/v1/integrations/mcp/invoke",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
     options,
   );
 }

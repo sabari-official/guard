@@ -114,10 +114,18 @@ def test_settings_patch_persists_and_records_audit_event(tmp_path: Path) -> None
         assert body["theme"] == "high-contrast"
         assert body["battery_pause_threshold_pct"] == 30
 
-        # Confirm persistence across fresh request.
+        # Confirm persistence across fresh request, including Daylight Blueprint theme.
         fetched = client.get("/api/v1/settings", headers=headers)
         assert fetched.status_code == 200
         assert fetched.json()["theme"] == "high-contrast"
+
+        daylight = client.patch(
+            "/api/v1/settings",
+            json={"theme": "daylight"},
+            headers=headers,
+        )
+        assert daylight.status_code == 200
+        assert daylight.json()["theme"] == "daylight"
 
     # Verify audit event was written in SQLite.
     engine = create_db_engine(db_url)
@@ -125,8 +133,9 @@ def test_settings_patch_persists_and_records_audit_event(tmp_path: Path) -> None
         session = create_session_factory(engine)()
         try:
             events = session.scalars(select(AuditEvent)).all()
-            assert len(events) == 1
+            assert len(events) == 2
             assert events[0].action == "settings.preferences.updated"
+            assert events[1].action == "settings.preferences.updated"
             assert events[0].correlation_id == "settings-test-1"
             assert events[0].result == "success"
         finally:

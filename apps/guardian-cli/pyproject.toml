@@ -14,7 +14,9 @@ dependencies = [
 ]
 
 [project.scripts]
+guard = "guardian_cli.main:main"
 guardian = "guardian_cli.main:main"
+code-guardian = "guardian_cli.main:main"
 
 [tool.setuptools.packages.find]
 where = ["."]

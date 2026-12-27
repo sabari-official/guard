@@ -15,7 +15,18 @@ import psutil
 from guardian.core.permissions import resolve_confined_path
 from guardian.core.redaction import redact_text, redact_value
 from guardian.modules.monitoring.application.schemas import ObservationSeverity, ResourceStatus
+from guardian.modules.monitoring.domain.log_clustering import cluster_log_lines
 from guardian.modules.projects.application.discovery import discover_project_readonly
+
+_SKIP_DB_SCAN_DIRS = frozenset(
+    {".git", "node_modules", ".venv", "venv", ".cargo-target", "__pycache__", "dist", "build"}
+)
+_KNOWN_LOCAL_DB_PORTS: dict[int, str] = {
+    5432: "postgresql",
+    6379: "redis",
+    3306: "mysql",
+    27017: "mongodb",
+}
 
 _DEFAULT_LOG_ERROR_RE = re.compile(
     r"(?:ERROR|CRITICAL|FATAL|Exception|Traceback|EADDRINUSE|Unhandled)",
@@ -56,7 +67,7 @@ def collect_process_state(patterns: list[str]) -> CollectorBatch:
             CollectedResource(
                 resource_type="process",
                 target="configured-processes",
-                status="healthy",
+                status="stale",
                 details={"note": "No process patterns configured"},
             )
         )
@@ -204,14 +215,22 @@ def collect_log_tail(
             )
         )
         if matched_lines:
+            clusters = cluster_log_lines(matched_lines, max_clusters=5)
             snippet = " | ".join(matched_lines[-3:])[:500]
+            top_tpl = clusters[0].template if clusters else ""
             batch.observations.append(
                 CollectedObservation(
                     collector="log_analysis",
                     severity="error",
                     signal_key=f"log.error:{rel_path}",
                     summary=f"Log matches in {rel_path}: {snippet}",
-                    metrics={"path": rel_path, "match_count": len(matched_lines)},
+                    metrics={
+                        "path": rel_path,
+                        "match_count": len(matched_lines),
+                        "unique_templates": len(clusters),
+                        "top_template": top_tpl,
+                        "clusters": [{"template": c.template, "count": c.count} for c in clusters],
+                    },
                 )
             )
     return batch
@@ -283,27 +302,56 @@ def collect_http_health(health_urls: list[str]) -> CollectorBatch:
     return batch
 
 
-def collect_db_probe(project_root: Path) -> CollectorBatch:
-    """Check local SQLite file readability inside the confined project root."""
+def _find_sqlite_files(project_root: Path, *, max_depth: int = 2) -> list[Path]:
+    found: list[Path] = []
+
+    def _walk(directory: Path, depth: int) -> None:
+        if len(found) >= 10:
+            return
+        try:
+            entries = sorted(directory.iterdir())
+        except OSError:
+            return
+        for entry in entries:
+            if entry.is_symlink():
+                continue
+            if entry.is_file() and entry.suffix.lower() in {".db", ".sqlite", ".sqlite3"}:
+                found.append(entry)
+                if len(found) >= 10:
+                    return
+            elif entry.is_dir() and depth < max_depth and entry.name not in _SKIP_DB_SCAN_DIRS:
+                _walk(entry, depth + 1)
+
+    _walk(project_root, 0)
+    return found
+
+
+def collect_db_probe(
+    project_root: Path,
+    *,
+    configured_ports: list[int] | None = None,
+) -> CollectorBatch:
+    """Check local SQLite readability (depth <= 2) and configured loopback DB service ports."""
     batch = CollectorBatch()
-    sqlite_files = [
-        p
-        for p in project_root.iterdir()
-        if p.is_file() and p.suffix.lower() in {".db", ".sqlite", ".sqlite3"}
-    ]
-    if not sqlite_files:
+    sqlite_files = _find_sqlite_files(project_root, max_depth=2)
+    db_ports = [p for p in (configured_ports or []) if p in _KNOWN_LOCAL_DB_PORTS]
+
+    if not sqlite_files and not db_ports:
         batch.resources.append(
             CollectedResource(
                 resource_type="db_probe",
                 target="local-sqlite",
-                status="healthy",
-                details={"files_found": 0},
+                status="stale",
+                details={"files_found": 0, "note": "No SQLite files or DB ports found"},
             )
         )
         return batch
 
     for db_file in sqlite_files[:5]:
-        rel = db_file.name
+        try:
+            rel = db_file.relative_to(project_root).as_posix()
+        except ValueError:
+            rel = db_file.name
         try:
             with db_file.open("rb") as fh:
                 header = fh.read(16)
@@ -316,6 +364,16 @@ def collect_db_probe(project_root: Path) -> CollectorBatch:
                     details={"size_bytes": db_file.stat().st_size, "valid_header": valid},
                 )
             )
+            if not valid:
+                batch.observations.append(
+                    CollectedObservation(
+                        collector="db_probe",
+                        severity="warning",
+                        signal_key=f"db.invalid_header:{rel}",
+                        summary=f"Database file {rel} failed SQLite header check.",
+                        metrics={"path": rel},
+                    )
+                )
         except OSError as exc:
             batch.resources.append(
                 CollectedResource(
@@ -331,6 +389,32 @@ def collect_db_probe(project_root: Path) -> CollectorBatch:
                     severity="warning",
                     signal_key=f"db.probe_error:{rel}",
                     summary=f"Database file {rel} probe failed: {redact_text(str(exc))}",
+                )
+            )
+
+    for port in db_ports:
+        db_kind = _KNOWN_LOCAL_DB_PORTS[port]
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(0.25)
+            reachable = sock.connect_ex(("127.0.0.1", port)) == 0
+        batch.resources.append(
+            CollectedResource(
+                resource_type="db_probe",
+                target=f"{db_kind}://127.0.0.1:{port}",
+                status="healthy" if reachable else "degraded",
+                details={"engine": db_kind, "port": port, "reachable": reachable},
+            )
+        )
+        if not reachable:
+            batch.observations.append(
+                CollectedObservation(
+                    collector="db_probe",
+                    severity="warning",
+                    signal_key=f"db.port_unreachable:{port}",
+                    summary=(
+                        f"Configured local {db_kind} service on 127.0.0.1:{port} is unreachable."
+                    ),
+                    metrics={"engine": db_kind, "port": port},
                 )
             )
     return batch

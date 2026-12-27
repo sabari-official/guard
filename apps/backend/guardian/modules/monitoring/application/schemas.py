@@ -57,6 +57,41 @@ class OtlpIngestRequest(BaseModel):
     severity: ObservationSeverity = "info"
     message: str = Field(min_length=1, max_length=4000)
     attributes: dict[str, object] = Field(default_factory=dict)
+    trace_id: str | None = Field(default=None, max_length=64)
+    span_id: str | None = Field(default=None, max_length=32)
+    parent_span_id: str | None = Field(default=None, max_length=32)
+    span_name: str | None = Field(default=None, max_length=240)
+    duration_ms: float | None = Field(default=None, ge=0.0)
+    status_code: str | None = Field(default=None, max_length=32)
+
+
+class OtlpSpanSummary(BaseModel):
+    """One redacted OTLP span correlated to a trace timeline."""
+
+    trace_id: str
+    span_id: str
+    parent_span_id: str | None = None
+    service_name: str
+    span_name: str
+    severity: ObservationSeverity
+    duration_ms: float = 0.0
+    offset_ms: float = 0.0
+    status: str = "OK"
+    summary: str
+    observed_at: datetime
+    attributes: dict[str, object] = Field(default_factory=dict)
+
+
+class OtlpTraceSummary(BaseModel):
+    """Grouped OTLP trace waterfall summary for a project."""
+
+    trace_id: str
+    service_name: str
+    root_span: str
+    total_duration_ms: float
+    has_error: bool
+    started_at: datetime
+    spans: list[OtlpSpanSummary] = Field(default_factory=list)
 
 
 class CliObservationIngest(BaseModel):

@@ -16,10 +16,10 @@ from guardian.infrastructure.encryption.credential_store import (
     SecretStore,
     WindowsCredentialManagerStore,
 )
+from guardian.modules.monitoring.infrastructure.fs_watcher import FileWatcherRegistry
 from guardian.modules.sandbox.infrastructure.backends import (
-    DockerCliSandboxBackend,
-    IsolatedWorktreeSubprocessBackend,
     SandboxBackend,
+    build_sandbox_backend,
 )
 
 
@@ -43,6 +43,8 @@ def resolve_effective_settings(
         update={
             "ai_enabled": bool(settings.ai_enabled or prefs.ai_enabled),
             "paid_providers_allowed": False,
+            "sandbox_backend": prefs.sandbox_backend,
+            "auto_start_docker": prefs.auto_start_docker,
         }
     )
 
@@ -105,14 +107,19 @@ def get_provider_client(request: Request) -> FreeProviderClient | None:
     return client
 
 
-def get_sandbox_backend(request: Request) -> SandboxBackend:
-    """Return injected backend, test worktree runner, or hardened Docker sandbox."""
+def get_sandbox_backend(
+    request: Request,
+    session: Session = Depends(get_db_session),  # noqa: B008
+) -> SandboxBackend:
+    """Return injected backend, test worktree runner, or active user-selected sandbox backend."""
     existing: SandboxBackend | None = getattr(request.app.state, "sandbox_backend", None)
     if existing is not None:
         return existing
-    settings: GuardianSettings = request.app.state.settings
-    return (
-        IsolatedWorktreeSubprocessBackend()
-        if settings.app_env == "test"
-        else DockerCliSandboxBackend()
-    )
+    settings: GuardianSettings = resolve_effective_settings(request.app.state.settings, session)
+    return build_sandbox_backend(settings)
+
+
+def get_watcher_registry(request: Request) -> FileWatcherRegistry | None:
+    """Return active background FileWatcherRegistry when enabled."""
+    registry: FileWatcherRegistry | None = getattr(request.app.state, "watcher_registry", None)
+    return registry

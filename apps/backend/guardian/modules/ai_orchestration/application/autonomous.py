@@ -93,6 +93,19 @@ class AutonomousAiPipeline:
                     auto_create_repair=controls.modes.fix_in_sandbox,
                     correlation_id=correlation_id,
                 )
+                if (
+                    controls.modes.fix_in_sandbox
+                    and controls.sandbox.allowed_commands
+                    and run.model_id == "deterministic-local"
+                    and run.generated_repair_id is None
+                ):
+                    run = orchestrator.orchestrate_incident(
+                        inc.id,
+                        topology="four_role_sequential",
+                        bypass_deterministic=True,
+                        auto_create_repair=True,
+                        correlation_id=correlation_id,
+                    )
                 processed_run_ids.append(run.id)
             except GuardianError as exc:
                 logger.warning(

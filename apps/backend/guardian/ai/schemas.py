@@ -70,6 +70,8 @@ class ProviderUsageSummary(BaseModel):
     provider_name: ProviderName
     model_id: str
     outcome: str
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
     billing_verified_zero: bool
     latency_ms: int
     created_at: datetime

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -14,12 +15,21 @@ from guardian.integrations.git.client import GitCliAdapter, GitStatusSnapshot
 _MANIFEST_CANDIDATES: tuple[tuple[str, str], ...] = (
     ("pyproject.toml", "python"),
     ("requirements.txt", "python"),
+    ("requirements-dev.txt", "python"),
     ("package.json", "node"),
+    ("pnpm-workspace.yaml", "node"),
     ("tsconfig.json", "typescript"),
     ("Cargo.toml", "rust"),
+    ("go.mod", "go"),
+    ("pom.xml", "java"),
+    ("build.gradle", "java"),
+    ("build.gradle.kts", "java"),
     ("docker-compose.yml", "docker"),
     ("compose.yaml", "docker"),
     ("Dockerfile", "docker"),
+)
+_COMPOSE_PORT_RE = re.compile(
+    r"^\s*-\s*['\"]?(?:127\.0\.0\.1:)?(\d{2,5}):\d{2,5}(?:/(?:tcp|udp))?['\"]?"
 )
 
 
@@ -30,6 +40,7 @@ class DiscoveryResult:
     languages: list[str] = field(default_factory=list)
     manifests: list[str] = field(default_factory=list)
     suggested_commands: list[str] = field(default_factory=list)
+    discovered_ports: list[int] = field(default_factory=list)
     detected_log_paths: list[str] = field(default_factory=list)
     has_virtualenv: bool = False
     has_node_modules: bool = False
@@ -70,6 +81,61 @@ def _discover_node_commands(package_json_path: Path) -> list[str]:
     return commands
 
 
+def _extract_compose_ports(compose_path: Path) -> list[int]:
+    ports: list[int] = []
+    try:
+        content = compose_path.read_text(encoding="utf-8", errors="replace")[:65536]
+    except OSError:
+        return ports
+    for line in content.splitlines():
+        match = _COMPOSE_PORT_RE.match(line)
+        if match:
+            port_num = int(match.group(1))
+            if 1 <= port_num <= 65535 and port_num not in ports:
+                ports.append(port_num)
+    return ports
+
+
+def _discover_subdir_manifests(
+    project_root: Path,
+    parent_dir_name: str,
+    languages: list[str],
+    manifests: list[str],
+    suggested_commands: list[str],
+) -> None:
+    parent_dir = resolve_confined_path(project_root, parent_dir_name)
+    if not parent_dir.is_dir():
+        return
+    for child in sorted(parent_dir.iterdir()):
+        if not child.is_dir() or child.is_symlink():
+            continue
+        prefix = f"{parent_dir_name}/{child.name}"
+        sub_py = resolve_confined_path(project_root, f"{prefix}/pyproject.toml")
+        if sub_py.is_file():
+            manifests.append(f"{prefix}/pyproject.toml")
+            if "python" not in languages:
+                languages.append("python")
+            suggested_commands.extend(_discover_python_commands(sub_py))
+        sub_pkg = resolve_confined_path(project_root, f"{prefix}/package.json")
+        if sub_pkg.is_file():
+            manifests.append(f"{prefix}/package.json")
+            if "node" not in languages:
+                languages.append("node")
+            suggested_commands.extend(_discover_node_commands(sub_pkg))
+        sub_cargo = resolve_confined_path(project_root, f"{prefix}/Cargo.toml")
+        if sub_cargo.is_file():
+            manifests.append(f"{prefix}/Cargo.toml")
+            if "rust" not in languages:
+                languages.append("rust")
+            suggested_commands.extend(["cargo test", "cargo check"])
+        sub_go = resolve_confined_path(project_root, f"{prefix}/go.mod")
+        if sub_go.is_file():
+            manifests.append(f"{prefix}/go.mod")
+            if "go" not in languages:
+                languages.append("go")
+            suggested_commands.extend(["go test ./...", "go vet ./..."])
+
+
 def _compute_workspace_fingerprint(
     project_root: Path,
     manifests: list[str],
@@ -99,6 +165,7 @@ def discover_project_readonly(
     languages: list[str] = []
     manifests: list[str] = []
     suggested_commands: list[str] = []
+    discovered_ports: list[int] = []
 
     for rel_file, lang in _MANIFEST_CANDIDATES:
         candidate = resolve_confined_path(project_root, rel_file)
@@ -107,40 +174,71 @@ def discover_project_readonly(
             if lang not in languages:
                 languages.append(lang)
 
+    # Detect .NET *.csproj / *.sln manifests at project root
+    for entry in sorted(project_root.iterdir()):
+        if (
+            entry.is_file()
+            and not entry.is_symlink()
+            and entry.suffix.lower() in {".csproj", ".sln"}
+        ):
+            manifests.append(entry.name)
+            if "dotnet" not in languages:
+                languages.append("dotnet")
+            suggested_commands.append("dotnet test")
+
     if "pyproject.toml" in manifests:
         suggested_commands.extend(
             _discover_python_commands(resolve_confined_path(project_root, "pyproject.toml"))
         )
+    if "python" in languages:
+        suggested_commands.append("python -m compileall -q .")
+        has_tests = resolve_confined_path(project_root, "tests").is_dir() or any(
+            p.is_file() and p.name.startswith("test_") and p.suffix == ".py"
+            for p in project_root.iterdir()
+        )
+        if has_tests and "pytest" not in suggested_commands:
+            suggested_commands.append("pytest")
     if "package.json" in manifests:
         suggested_commands.extend(
             _discover_node_commands(resolve_confined_path(project_root, "package.json"))
         )
+    if "Cargo.toml" in manifests:
+        suggested_commands.extend(["cargo test", "cargo check"])
+    if "go.mod" in manifests:
+        suggested_commands.extend(["go test ./...", "go vet ./..."])
+    if "pom.xml" in manifests:
+        suggested_commands.append("mvn test")
+    if "build.gradle" in manifests or "build.gradle.kts" in manifests:
+        suggested_commands.append("gradle test")
+    for compose_name in ("docker-compose.yml", "compose.yaml"):
+        if compose_name in manifests:
+            for port in _extract_compose_ports(resolve_confined_path(project_root, compose_name)):
+                if port not in discovered_ports:
+                    discovered_ports.append(port)
 
-    # Check common sub-project folders (depth 1, e.g., apps/backend, apps/desktop)
-    apps_dir = resolve_confined_path(project_root, "apps")
-    if apps_dir.is_dir():
-        for child in sorted(apps_dir.iterdir()):
-            if not child.is_dir() or child.is_symlink():
-                continue
-            sub_py = resolve_confined_path(project_root, f"apps/{child.name}/pyproject.toml")
-            if sub_py.is_file():
-                manifests.append(f"apps/{child.name}/pyproject.toml")
-                if "python" not in languages:
-                    languages.append("python")
-                suggested_commands.extend(_discover_python_commands(sub_py))
-            sub_pkg = resolve_confined_path(project_root, f"apps/{child.name}/package.json")
-            if sub_pkg.is_file():
-                manifests.append(f"apps/{child.name}/package.json")
-                if "node" not in languages:
-                    languages.append("node")
-                suggested_commands.extend(_discover_node_commands(sub_pkg))
+    # Check common sub-project folders (depth 1, e.g., apps/, packages/, services/)
+    for subdir_name in ("apps", "packages", "services"):
+        _discover_subdir_manifests(
+            project_root,
+            subdir_name,
+            languages,
+            manifests,
+            suggested_commands,
+        )
 
     # Deduplicate suggested commands while preserving order
     unique_commands = list(dict.fromkeys(suggested_commands))
 
     has_venv = (
         resolve_confined_path(project_root, ".venv").is_dir()
+        or resolve_confined_path(project_root, "venv").is_dir()
+        or resolve_confined_path(project_root, "vemv").is_dir()
+        or resolve_confined_path(project_root, "env").is_dir()
         or resolve_confined_path(project_root, "apps/backend/.venv").is_dir()
+        or any(
+            entry.is_dir() and not entry.is_symlink() and (entry / "pyvenv.cfg").is_file()
+            for entry in project_root.iterdir()
+        )
     )
     has_node_modules = resolve_confined_path(project_root, "node_modules").is_dir()
 
@@ -160,6 +258,7 @@ def discover_project_readonly(
         languages=languages,
         manifests=manifests,
         suggested_commands=unique_commands,
+        discovered_ports=discovered_ports,
         detected_log_paths=detected_logs,
         has_virtualenv=has_venv,
         has_node_modules=has_node_modules,

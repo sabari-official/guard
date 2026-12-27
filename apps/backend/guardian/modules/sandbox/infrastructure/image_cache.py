@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -12,6 +13,7 @@ from typing import cast
 
 from guardian.core.redaction import redact_text
 from guardian.modules.projects.application.schemas import StackPreset
+from guardian.modules.sandbox.infrastructure.backends import _windows_low_priority_flags
 from guardian.modules.verification.application.schemas import SandboxCacheInfo
 
 _LOCKFILES = (
@@ -84,6 +86,72 @@ class SandboxImageCacheManager:
             base_image=base_image,
         )
 
+    def has_docker_image(self, *, docker_bin: str, image_tag: str) -> bool:
+        """Return True when `image_tag` exists locally on the Docker daemon."""
+        low_flags = _windows_low_priority_flags()
+        try:
+            inspect_proc = subprocess.run(  # noqa: S603
+                [docker_bin, "image", "inspect", image_tag],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=5.0,
+                shell=False,
+                check=False,
+                creationflags=low_flags,
+            )
+            return inspect_proc.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+
+    def ensure_base_docker_image(
+        self,
+        *,
+        docker_bin: str,
+        base_image: str,
+        image_tag: str,
+        timeout_sec: float = 90.0,
+    ) -> tuple[bool, str]:
+        """Build a minimal base image without project dependencies for syntax-only checks."""
+        low_flags = _windows_low_priority_flags()
+        if self.has_docker_image(docker_bin=docker_bin, image_tag=image_tag):
+            return True, f"Base Docker image already available: {image_tag}"
+
+        with tempfile.TemporaryDirectory(prefix="guardian-docker-base-") as tmp_dir:
+            ctx = Path(tmp_dir)
+            dockerfile_path = ctx / "Dockerfile"
+            dockerfile_path.write_text(
+                f"FROM {base_image}\nWORKDIR /workspace\n",
+                encoding="utf-8",
+            )
+            build_env = dict(os.environ)
+            build_env["DOCKER_CLI_HINTS"] = "false"
+            build_proc = subprocess.run(  # noqa: S603
+                [
+                    docker_bin,
+                    "build",
+                    "-t",
+                    image_tag,
+                    "-f",
+                    str(dockerfile_path),
+                    str(ctx),
+                ],
+                env=build_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout_sec,
+                shell=False,
+                check=False,
+                creationflags=low_flags,
+            )
+            combined = redact_text(f"{build_proc.stdout}\n{build_proc.stderr}".strip())[-2000:]
+            if build_proc.returncode == 0:
+                return True, combined or f"Built base Docker image {image_tag}"
+            return False, combined or f"Base Docker build exited with code {build_proc.returncode}"
+
     def ensure_docker_image_built(
         self,
         *,
@@ -93,17 +161,8 @@ class SandboxImageCacheManager:
         timeout_sec: float = 120.0,
     ) -> tuple[bool, str]:
         """Inspect or build a per-project non-root container image cleanly (no secrets baked in)."""
-        inspect_proc = subprocess.run(  # noqa: S603
-            [docker_bin, "image", "inspect", cache_info.image_tag],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=5.0,
-            shell=False,
-            check=False,
-        )
-        if inspect_proc.returncode == 0:
+        low_flags = _windows_low_priority_flags()
+        if self.has_docker_image(docker_bin=docker_bin, image_tag=cache_info.image_tag):
             return True, f"Warm Docker image already available: {cache_info.image_tag}"
 
         with tempfile.TemporaryDirectory(prefix="guardian-docker-ctx-") as tmp_dir:
@@ -126,6 +185,8 @@ class SandboxImageCacheManager:
             dockerfile_path = ctx / "Dockerfile"
             dockerfile_path.write_text("\n".join(dockerfile_lines) + "\n", encoding="utf-8")
 
+            build_env = dict(os.environ)
+            build_env["DOCKER_CLI_HINTS"] = "false"
             build_proc = subprocess.run(  # noqa: S603
                 [
                     docker_bin,
@@ -136,6 +197,7 @@ class SandboxImageCacheManager:
                     str(dockerfile_path),
                     str(ctx),
                 ],
+                env=build_env,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -143,6 +205,7 @@ class SandboxImageCacheManager:
                 timeout=timeout_sec,
                 shell=False,
                 check=False,
+                creationflags=low_flags,
             )
             combined = redact_text(
                 f"{build_proc.stdout}\n{build_proc.stderr}".strip(),

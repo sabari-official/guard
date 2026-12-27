@@ -23,6 +23,8 @@ from guardian.modules.monitoring.application.schemas import (
     ObservationSeverity,
     ObservationSummary,
     OtlpIngestRequest,
+    OtlpSpanSummary,
+    OtlpTraceSummary,
     ResourceStatus,
 )
 from guardian.modules.monitoring.infrastructure.collectors import (
@@ -36,7 +38,11 @@ from guardian.modules.monitoring.infrastructure.collectors import (
     collect_process_state,
     collect_resource_thresholds,
 )
+from guardian.modules.monitoring.infrastructure.fs_watcher import FileWatcherRegistry
 from guardian.modules.monitoring.infrastructure.repository import MonitoringRepository
+from guardian.modules.monitoring.infrastructure.static_health import (
+    collect_static_and_dependency_health,
+)
 from guardian.modules.projects.application.schemas import (
     ProjectDiscoverySummary,
     ScheduleControls,
@@ -73,11 +79,17 @@ def _to_observation_summary(rec: ObservationRecord) -> ObservationSummary:
 class MonitoringService:
     """Execute only user-selected monitors for registered projects without AI."""
 
-    def __init__(self, session: Session) -> None:
+    def __init__(
+        self,
+        session: Session,
+        *,
+        watcher_registry: FileWatcherRegistry | None = None,
+    ) -> None:
         self._session = session
         self._projects = ProjectRepository(session)
         self._repo = MonitoringRepository(session)
         self._incidents = IncidentService(session)
+        self._watcher_registry = watcher_registry
 
     def list_resources(self, project_id: str) -> list[MonitoredResourceSummary]:
         if self._projects.get_by_id(project_id) is None:
@@ -109,11 +121,28 @@ class MonitoringService:
             raise NotFoundError(f"Project '{project_id}' was not found.")
 
         controls = _controls_record_to_schema(project.controls)
+        project_root = Path(project.root_path)
+        fs_events: list[str] = []
+        if self._watcher_registry is not None:
+            ignored_paths = [str(p) for p in json.loads(project.ignored_paths_json)]
+            watcher_enabled = (
+                project.status == "active"
+                and controls.schedule.activity_mode != "manual"
+                and (controls.monitors.watch_config_git_drift or controls.monitors.watch_logs)
+            )
+            self._watcher_registry.sync_project(
+                project_id=project_id,
+                project_root=project_root,
+                ignored_patterns=ignored_paths,
+                enabled=watcher_enabled,
+            )
+            fs_events = self._watcher_registry.drain_events(project_id)
+
         slept, sleep_reason = evaluate_project_sleep_state(
             project_status=project.status,
             schedule=controls.schedule,
             monitors=controls.monitors,
-            force=force,
+            force=force or bool(fs_events),
         )
 
         if slept:
@@ -141,10 +170,29 @@ class MonitoringService:
                 observations=[_to_observation_summary(o) for o in saved_obs],
             )
 
-        project_root = Path(project.root_path)
         monitors = controls.monitors
         all_resources: list[CollectedResource] = []
         all_observations: list[CollectedObservation] = []
+
+        if fs_events:
+            safe_events = [redact_text(ev) for ev in fs_events[-10:]]
+            all_resources.append(
+                CollectedResource(
+                    resource_type="fs_watcher",
+                    target="watchdog",
+                    status="healthy",
+                    details={"event_count": len(fs_events), "recent_events": safe_events},
+                )
+            )
+            all_observations.append(
+                CollectedObservation(
+                    collector="fs_watcher",
+                    severity="info",
+                    signal_key="fs.changes_detected",
+                    summary=f"Watchdog detected {len(fs_events)} workspace change(s).",
+                    metrics={"event_count": len(fs_events), "recent_events": safe_events},
+                )
+            )
 
         if monitors.watch_processes:
             res_batch = collect_process_state(monitors.process_patterns)
@@ -171,7 +219,7 @@ class MonitoringService:
             all_observations.extend(res_batch.observations)
 
         if monitors.watch_db_probe:
-            res_batch = collect_db_probe(project_root)
+            res_batch = collect_db_probe(project_root, configured_ports=monitors.ports)
             all_resources.extend(res_batch.resources)
             all_observations.extend(res_batch.observations)
 
@@ -185,6 +233,14 @@ class MonitoringService:
             )
             all_resources.extend(res_batch.resources)
             all_observations.extend(res_batch.observations)
+
+            ignored_globs = [str(p) for p in json.loads(project.ignored_paths_json)]
+            static_batch = collect_static_and_dependency_health(
+                project_root,
+                ignored_paths=ignored_globs,
+            )
+            all_resources.extend(static_batch.resources)
+            all_observations.extend(static_batch.observations)
 
         if monitors.watch_resources:
             res_batch = collect_resource_thresholds(
@@ -203,11 +259,15 @@ class MonitoringService:
             slept=False,
         )
         if saved_obs:
+            protected_globs = [str(p) for p in json.loads(project.protected_core_files_json)]
             self._incidents.correlate_observations(
                 project_id=project_id,
                 observations=saved_obs,
                 schedule=controls.schedule,
                 correlation_id=correlation_id,
+                project_root=project_root,
+                protected_core_files=protected_globs,
+                recent_fs_events=fs_events,
             )
         unstable = any(r.status in {"degraded", "error"} for r in saved_res)
         return MonitoringCheckResponse(
@@ -234,12 +294,27 @@ class MonitoringService:
                 "Local OTLP ingestion is disabled for this project.",
             )
 
+        metrics_payload = cast(dict[str, object], redact_value(payload.attributes))
+        if payload.trace_id:
+            metrics_payload["trace_id"] = payload.trace_id
+        if payload.span_id:
+            metrics_payload["span_id"] = payload.span_id
+        if payload.parent_span_id:
+            metrics_payload["parent_span_id"] = payload.parent_span_id
+        if payload.span_name:
+            metrics_payload["span_name"] = redact_text(payload.span_name)
+        if payload.duration_ms is not None:
+            metrics_payload["duration_ms"] = payload.duration_ms
+        if payload.status_code:
+            metrics_payload["status_code"] = payload.status_code
+        metrics_payload["service_name"] = redact_text(payload.service_name)
+
         obs = CollectedObservation(
             collector="otlp",
             severity=payload.severity,
             signal_key=f"otlp:{payload.service_name}",
             summary=redact_text(payload.message),
-            metrics=cast(dict[str, object], redact_value(payload.attributes)),
+            metrics=metrics_payload,
         )
         saved = self._repo.add_single_observation(
             project_id=payload.project_id,
@@ -255,6 +330,121 @@ class MonitoringService:
             correlation_id=correlation_id,
         )
         return _to_observation_summary(saved)
+
+    def ingest_otlp_batch(
+        self,
+        items: list[OtlpIngestRequest],
+        *,
+        correlation_id: str,
+    ) -> list[ObservationSummary]:
+        """Ingest parsed OTLP spans/logs per opted-in project."""
+        results: list[ObservationSummary] = []
+        for item in items:
+            results.append(self.ingest_otlp(item, correlation_id=correlation_id))
+        return results
+
+    def list_traces(self, project_id: str, *, limit: int = 20) -> list[OtlpTraceSummary]:
+        """Group recent OTLP span observations into trace waterfalls for UI inspection."""
+        if self._projects.get_by_id(project_id) is None:
+            raise NotFoundError(f"Project '{project_id}' was not found.")
+        rows = self._repo.list_observations(project_id, limit=200)
+        grouped: dict[str, list[tuple[ObservationRecord, dict[str, object]]]] = {}
+        for row in rows:
+            if row.collector != "otlp":
+                continue
+            metrics = cast(dict[str, object], json.loads(row.metrics_json))
+            trace_id = str(metrics.get("trace_id") or "").strip()
+            if not trace_id:
+                continue
+            grouped.setdefault(trace_id, []).append((row, metrics))
+
+        traces: list[OtlpTraceSummary] = []
+        for trace_id, entries in grouped.items():
+            entries.sort(
+                key=lambda item: (
+                    int(str(item[1].get("start_time_unix_nano") or 0)),
+                    item[0].observed_at,
+                )
+            )
+            base_ns_vals = [
+                int(str(m.get("start_time_unix_nano") or 0))
+                for _r, m in entries
+                if str(m.get("start_time_unix_nano") or "0").isdigit()
+                and int(str(m.get("start_time_unix_nano") or 0)) > 0
+            ]
+            base_ns = min(base_ns_vals) if base_ns_vals else 0
+            base_dt = entries[0][0].observed_at
+
+            spans: list[OtlpSpanSummary] = []
+            max_end_ms = 0.0
+            has_error = False
+            root_span_name = ""
+            service_name = "unknown-service"
+
+            for idx, (row, m) in enumerate(entries):
+                svc = str(
+                    m.get("service_name") or row.signal_key.removeprefix("otlp:") or "service"
+                )
+                if idx == 0:
+                    service_name = svc
+                span_name = str(m.get("span_name") or row.summary[:80])
+                span_id = str(m.get("span_id") or row.id[:16])
+                parent_raw = m.get("parent_span_id")
+                parent_span_id = str(parent_raw) if parent_raw else None
+                dur_raw = m.get("duration_ms")
+                duration_ms = float(str(dur_raw)) if isinstance(dur_raw, (int, float)) else 0.0
+                start_ns_raw = str(m.get("start_time_unix_nano") or "0")
+                if base_ns > 0 and start_ns_raw.isdigit() and int(start_ns_raw) >= base_ns:
+                    offset_ms = round((int(start_ns_raw) - base_ns) / 1_000_000.0, 2)
+                else:
+                    offset_ms = round(
+                        max(0.0, (row.observed_at - base_dt).total_seconds() * 1000.0),
+                        2,
+                    )
+                status_str = str(
+                    m.get("status_code")
+                    or ("ERROR" if row.severity in {"error", "critical"} else "OK")
+                )
+                if status_str == "ERROR" or row.severity in {"error", "critical"}:
+                    has_error = True
+                if not root_span_name and parent_span_id is None:
+                    root_span_name = span_name
+                max_end_ms = max(max_end_ms, offset_ms + duration_ms)
+                spans.append(
+                    OtlpSpanSummary(
+                        trace_id=trace_id,
+                        span_id=span_id,
+                        parent_span_id=parent_span_id,
+                        service_name=svc,
+                        span_name=span_name,
+                        severity=cast(ObservationSeverity, row.severity),
+                        duration_ms=duration_ms,
+                        offset_ms=offset_ms,
+                        status=status_str,
+                        summary=row.summary,
+                        observed_at=row.observed_at,
+                        attributes=m,
+                    )
+                )
+
+            if not root_span_name and spans:
+                root_span_name = spans[0].span_name
+            traces.append(
+                OtlpTraceSummary(
+                    trace_id=trace_id,
+                    service_name=service_name,
+                    root_span=root_span_name,
+                    total_duration_ms=round(max_end_ms, 2),
+                    has_error=has_error,
+                    started_at=base_dt,
+                    spans=spans,
+                )
+            )
+            if len(traces) >= limit:
+                break
+
+        traces.sort(key=lambda t: t.started_at, reverse=True)
+        return traces[:limit]
 
     def ingest_cli_run(
         self,

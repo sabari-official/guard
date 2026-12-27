@@ -7,8 +7,8 @@ from sqlalchemy.orm import Session
 
 from guardian.api.dependencies import (
     get_db_session,
+    get_effective_settings,
     get_sandbox_backend,
-    get_settings,
     require_ipc_auth,
 )
 from guardian.core.config import GuardianSettings
@@ -40,7 +40,7 @@ def _cid(request: Request) -> str:
 )
 async def get_docker_sandbox_status(
     session: Session = Depends(get_db_session),  # noqa: B008
-    settings: GuardianSettings = Depends(get_settings),  # noqa: B008
+    settings: GuardianSettings = Depends(get_effective_settings),  # noqa: B008
     backend: SandboxBackend = Depends(get_sandbox_backend),  # noqa: B008
 ) -> DockerEnvironmentStatus:
     return VerificationService(session, settings=settings, backend=backend).get_docker_status()
@@ -54,7 +54,7 @@ async def get_docker_sandbox_status(
 async def get_sandbox_cache(
     project_id: str,
     session: Session = Depends(get_db_session),  # noqa: B008
-    settings: GuardianSettings = Depends(get_settings),  # noqa: B008
+    settings: GuardianSettings = Depends(get_effective_settings),  # noqa: B008
     backend: SandboxBackend = Depends(get_sandbox_backend),  # noqa: B008
 ) -> SandboxCacheInfo:
     return VerificationService(session, settings=settings, backend=backend).get_sandbox_cache(
@@ -71,7 +71,7 @@ async def prepare_project_sandbox(
     project_id: str,
     request: Request,
     session: Session = Depends(get_db_session),  # noqa: B008
-    settings: GuardianSettings = Depends(get_settings),  # noqa: B008
+    settings: GuardianSettings = Depends(get_effective_settings),  # noqa: B008
     backend: SandboxBackend = Depends(get_sandbox_backend),  # noqa: B008
 ) -> SandboxPrepareResponse:
     return VerificationService(session, settings=settings, backend=backend).prepare_sandbox(
@@ -89,7 +89,7 @@ async def run_sandbox_harness_smoke_test(
     project_id: str,
     request: Request,
     session: Session = Depends(get_db_session),  # noqa: B008
-    settings: GuardianSettings = Depends(get_settings),  # noqa: B008
+    settings: GuardianSettings = Depends(get_effective_settings),  # noqa: B008
     backend: SandboxBackend = Depends(get_sandbox_backend),  # noqa: B008
 ) -> VerificationRunSummary:
     return VerificationService(session, settings=settings, backend=backend).run_harness_smoke_test(
@@ -108,7 +108,7 @@ async def run_project_verification(
     request: Request,
     payload: VerificationRunRequest | None = None,
     session: Session = Depends(get_db_session),  # noqa: B008
-    settings: GuardianSettings = Depends(get_settings),  # noqa: B008
+    settings: GuardianSettings = Depends(get_effective_settings),  # noqa: B008
     backend: SandboxBackend = Depends(get_sandbox_backend),  # noqa: B008
 ) -> VerificationRunSummary:
     req = payload or VerificationRunRequest()
@@ -128,7 +128,7 @@ async def list_project_verifications(
     project_id: str,
     limit: int = Query(default=30, ge=1, le=100),
     session: Session = Depends(get_db_session),  # noqa: B008
-    settings: GuardianSettings = Depends(get_settings),  # noqa: B008
+    settings: GuardianSettings = Depends(get_effective_settings),  # noqa: B008
     backend: SandboxBackend = Depends(get_sandbox_backend),  # noqa: B008
 ) -> list[VerificationRunSummary]:
     return VerificationService(session, settings=settings, backend=backend).list_project_runs(
@@ -145,7 +145,7 @@ async def list_project_verifications(
 async def get_verification_run(
     run_id: str,
     session: Session = Depends(get_db_session),  # noqa: B008
-    settings: GuardianSettings = Depends(get_settings),  # noqa: B008
+    settings: GuardianSettings = Depends(get_effective_settings),  # noqa: B008
     backend: SandboxBackend = Depends(get_sandbox_backend),  # noqa: B008
 ) -> VerificationRunSummary:
     return VerificationService(session, settings=settings, backend=backend).get_run(run_id)

@@ -153,7 +153,7 @@ class HttpxFreeProviderClient:
             payload["response_format"] = {"type": "json_object"}
         if route.provider == "openrouter":
             headers["HTTP-Referer"] = "https://guardian.local"
-            headers["X-Title"] = "Guardian AI"
+            headers["X-Title"] = "Guard"
         return (route.endpoint_url, headers, payload)
 
     @staticmethod

@@ -9,9 +9,11 @@ from guardian.api.dependencies import get_db_session, get_settings, require_ipc_
 from guardian.core.config import GuardianSettings
 from guardian.core.logging import correlation_id_var
 from guardian.modules.integrations.application.schemas import (
+    CommonIdeConfigResponse,
     IdeClientId,
     IdeClientInfo,
     IdeConfigSnippetResponse,
+    McpGatewayStatusResponse,
     McpToolInvokeRequest,
     McpToolInvokeResponse,
 )
@@ -37,6 +39,35 @@ async def list_ide_clients(
     settings: GuardianSettings = Depends(get_settings),  # noqa: B008
 ) -> list[IdeClientInfo]:
     return McpGatewayService(session, settings=settings).list_ide_clients()
+
+
+@router.get(
+    "/integrations/mcp/status",
+    response_model=McpGatewayStatusResponse,
+    summary="Inspect common IDE & MCP gateway tools, supported clients, and project opt-ins",
+)
+async def get_mcp_gateway_status(
+    session: Session = Depends(get_db_session),  # noqa: B008
+    settings: GuardianSettings = Depends(get_settings),  # noqa: B008
+) -> McpGatewayStatusResponse:
+    return McpGatewayService(session, settings=settings).get_gateway_status()
+
+
+@router.get(
+    "/integrations/ide-config",
+    response_model=CommonIdeConfigResponse,
+    summary="Generate Common (multi-project) or project-scoped secret-free IDE MCP config",
+)
+async def get_common_ide_config(
+    client_id: IdeClientId = Query(default="vscode"),  # noqa: B008
+    project_id: str | None = Query(default=None),
+    session: Session = Depends(get_db_session),  # noqa: B008
+    settings: GuardianSettings = Depends(get_settings),  # noqa: B008
+) -> CommonIdeConfigResponse:
+    return McpGatewayService(session, settings=settings).generate_common_ide_config(
+        client_id,
+        project_id=project_id,
+    )
 
 
 @router.get(

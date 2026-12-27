@@ -4,11 +4,16 @@ import type {
   IncidentSummary,
   IncidentTimelineResponse,
   OrchestrationRunSummary,
+  RepairPlanSummary,
+  VerificationRunSummary,
 } from "@guardian/shared-types";
 import { DiagnosisClarityCard } from "../diagnosis/DiagnosisClarityCard";
+import { FlightRecorderRail } from "../diagnosis/FlightRecorderRail";
 
 interface IncidentEvidencePanelProps {
   incidents: IncidentSummary[];
+  verifications?: VerificationRunSummary[];
+  repairs?: RepairPlanSummary[];
   saving: boolean;
   aiEligibleForProject: boolean;
   lastOrchestration: OrchestrationRunSummary | null;
@@ -36,6 +41,8 @@ function statusBadgeClass(status: IncidentStatus): string {
 
 export function IncidentEvidencePanel({
   incidents,
+  verifications = [],
+  repairs = [],
   saving,
   aiEligibleForProject,
   lastOrchestration,
@@ -113,6 +120,25 @@ export function IncidentEvidencePanel({
 
       {activeIncidentId && timeline && timeline.incident.id === activeIncidentId && (
         <div>
+          <FlightRecorderRail
+            incident={timeline.incident}
+            evidenceCount={timeline.observed_facts.length}
+            diagnosis={timeline.diagnoses[0] ?? null}
+            orchestration={
+              lastOrchestration && lastOrchestration.incident_id === timeline.incident.id
+                ? lastOrchestration
+                : null
+            }
+            verification={
+              verifications.find((v) => v.incident_id === timeline.incident.id) ??
+              verifications[0] ??
+              null
+            }
+            repair={
+              repairs.find((r) => r.incident_id === timeline.incident.id) ?? repairs[0] ?? null
+            }
+            running={saving}
+          />
           <DiagnosisClarityCard
             incidentId={timeline.incident.id}
             diagnoses={timeline.diagnoses}
@@ -126,9 +152,9 @@ export function IncidentEvidencePanel({
           <div className="status-card">
             <div className="status-row">
               <div>
-                <h3>Layer 2: Observed Facts Ledger · {timeline.incident.title}</h3>
+                <h3>Captured Evidence · {timeline.incident.title}</h3>
                 <p className="subtitle">
-                  AI-Free Deterministic Observations · First seen {timeline.incident.first_seen_at}
+                  Recorded logs &amp; telemetry · First seen {timeline.incident.first_seen_at}
                 </p>
               </div>
               <div className="inline-form">

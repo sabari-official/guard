@@ -162,3 +162,75 @@ class RebaseResultSummary(BaseModel):
     new_patch_sha256: str | None
     verification_status: str | None
     message: str
+
+
+GitFileChangeStatus = Literal[
+    "modified",
+    "added",
+    "deleted",
+    "renamed",
+    "copied",
+    "untracked",
+    "conflicted",
+    "typechange",
+]
+
+
+class GitChangedFileItem(BaseModel):
+    """Changed file status and line counts in working tree or a commit."""
+
+    path: str
+    status: GitFileChangeStatus
+    previous_path: str | None = None
+    staged: bool = False
+    unstaged: bool = False
+    additions: int = 0
+    deletions: int = 0
+
+
+class GitBranchItem(BaseModel):
+    """Local Git branch metadata."""
+
+    name: str
+    commit_sha: str
+    is_current: bool
+
+
+class GitCommitItem(BaseModel):
+    """Commit history entry with per-file change breakdown."""
+
+    sha: str
+    short_sha: str
+    author_name: str
+    authored_at: str
+    subject: str
+    refs: list[str]
+    is_guardian_commit: bool
+    files_changed: int
+    insertions: int
+    deletions: int
+    files: list[GitChangedFileItem]
+
+
+class ProjectGitOverviewResponse(BaseModel):
+    """Read-only workspace file changes, commit log, branches, and Guardian local versions."""
+
+    project_id: str
+    is_git_repo: bool
+    branch: str | None
+    head_commit: str | None
+    is_dirty: bool
+    changed_files: list[GitChangedFileItem]
+    commits: list[GitCommitItem]
+    branches: list[GitBranchItem]
+    tags: list[str]
+    guardian_versions: list[VersionRecordSummary]
+
+
+class GitDiffResponse(BaseModel):
+    """Secret-redacted unified diff for a file, working tree, or commit."""
+
+    target: str
+    file_path: str | None
+    diff_text: str
+    truncated: bool

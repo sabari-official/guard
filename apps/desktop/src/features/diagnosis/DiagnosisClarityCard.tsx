@@ -26,10 +26,8 @@ export function DiagnosisClarityCard({
     <div className="status-card" aria-label="Two-Layer Clarity Diagnosis">
       <div className="status-row">
         <div>
-          <h3>Diagnosis &amp; Controlled Reproduction</h3>
-          <p className="subtitle">
-            Layer 1: Plain-language clarity (0 AI tokens deterministic rules first)
-          </p>
+          <h3>Diagnosis &amp; Reproduction</h3>
+          <p className="subtitle">Automated root cause summary and safe reproduction command</p>
         </div>
         <div className="inline-form">
           <button

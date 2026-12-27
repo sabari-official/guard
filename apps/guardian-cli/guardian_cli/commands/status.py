@@ -1,4 +1,4 @@
-"""`guardian status` and `guardian incidents` / `observations` queries."""
+"""`guard status` and `guard observations` queries."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from guardian_cli.errors import GuardianCliError
 
 
 def fetch_status(conn: CliConnectionConfig) -> dict[str, object]:
-    """Query backend /api/v1/health and optional authenticated dashboard summary."""
+    """Query backend /api/v1/health plus optional authenticated runtime telemetry."""
     try:
         with httpx.Client(base_url=conn.base_url, timeout=5.0) as client:
             health_res = client.get("/api/v1/health")
@@ -18,9 +18,15 @@ def fetch_status(conn: CliConnectionConfig) -> dict[str, object]:
 
             if conn.auth_token:
                 headers = {"Authorization": f"Bearer {conn.auth_token}"}
-                dash_res = client.get("/api/v1/dashboard/summary", headers=headers)
-                if dash_res.status_code == 200:
-                    result["dashboard"] = dash_res.json()
+                for key, path in (
+                    ("dashboard", "/api/v1/dashboard/summary"),
+                    ("self_health", "/api/v1/guardian/self-health"),
+                    ("host_budget", "/api/v1/monitoring/host-budget"),
+                    ("docker", "/api/v1/sandbox/docker/status"),
+                ):
+                    res = client.get(path, headers=headers)
+                    if res.status_code == 200:
+                        result[key] = res.json()
             return result
     except httpx.HTTPError as exc:
         raise GuardianCliError(

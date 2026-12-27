@@ -43,7 +43,8 @@ export interface HealthResponse {
   paid_providers_allowed: boolean;
 }
 
-export type ThemeMode = "dark" | "high-contrast";
+export type ThemeMode = "dark" | "daylight" | "high-contrast";
+export type SandboxBackendMode = "docker" | "local_worktree" | "static_only";
 
 export interface AppPreferences {
   start_with_windows: boolean;
@@ -54,6 +55,8 @@ export interface AppPreferences {
   pause_sandbox_on_battery: boolean;
   battery_pause_threshold_pct: number;
   ai_enabled: boolean;
+  sandbox_backend?: SandboxBackendMode;
+  auto_start_docker?: boolean;
 }
 
 export type AppPreferencesUpdate = Partial<AppPreferences>;
@@ -191,6 +194,7 @@ export interface ProjectDiscoverySummary {
   languages: string[];
   manifests: string[];
   suggested_commands: string[];
+  discovered_ports?: number[];
   detected_log_paths: string[];
   has_virtualenv: boolean;
   has_node_modules: boolean;
@@ -257,6 +261,10 @@ export interface HostResourceBudget {
   guardian_rss_mb: number;
   sandbox_paused: boolean;
   pause_reason: string | null;
+  hardware_profile?: "standard" | "low_power";
+  physical_cores?: number;
+  free_disk_gb?: number;
+  low_disk_warning?: string | null;
 }
 
 export interface MonitoredResourceSummary {
@@ -287,6 +295,31 @@ export interface MonitoringCheckResponse {
   recommended_interval_sec: number;
   resources: MonitoredResourceSummary[];
   observations: ObservationSummary[];
+}
+
+export interface OtlpSpanSummary {
+  trace_id: string;
+  span_id: string;
+  parent_span_id: string | null;
+  service_name: string;
+  span_name: string;
+  severity: ObservationSeverity;
+  duration_ms: number;
+  offset_ms: number;
+  status: string;
+  summary: string;
+  observed_at: string;
+  attributes: Record<string, unknown>;
+}
+
+export interface OtlpTraceSummary {
+  trace_id: string;
+  service_name: string;
+  root_span: string;
+  total_duration_ms: number;
+  has_error: boolean;
+  started_at: string;
+  spans: OtlpSpanSummary[];
 }
 
 export type IncidentStatus =
@@ -436,6 +469,8 @@ export interface ProviderUsageSummary {
   provider_name: ProviderName;
   model_id: string;
   outcome: string;
+  prompt_tokens?: number;
+  completion_tokens?: number;
   billing_verified_zero: boolean;
   latency_ms: number;
   created_at: string;
@@ -703,6 +738,43 @@ export interface IdeConfigSnippetResponse {
   config_json: string;
 }
 
+export interface McpProjectStatusItem {
+  project_id: string;
+  project_name: string;
+  root_path: string;
+  mcp_enabled: boolean;
+  enabled_scopes: McpToolScope[];
+}
+
+export interface McpToolInfo {
+  name: string;
+  scope: McpToolScope;
+  description: string;
+}
+
+export interface CommonIdeConfigResponse {
+  scope_mode: "common" | "project";
+  project_id: string | null;
+  client_id: IdeClientId;
+  display_name: string;
+  transport: string;
+  config_path_hint: string;
+  config_json: string;
+  opted_in_project_count: number;
+  total_project_count: number;
+  projects: McpProjectStatusItem[];
+}
+
+export interface McpGatewayStatusResponse {
+  gateway_ready: boolean;
+  transport: string;
+  readonly_tools: McpToolInfo[];
+  projects: McpProjectStatusItem[];
+  clients: IdeClientInfo[];
+  opted_in_project_count: number;
+  total_project_count: number;
+}
+
 export interface SignatureCountItem {
   signature_id: string;
   count: number;
@@ -769,4 +841,64 @@ export interface AuditEventSummary {
   result: string;
   correlation_id: string;
   details: Record<string, unknown>;
+}
+
+export type GitFileChangeStatus =
+  | "modified"
+  | "added"
+  | "deleted"
+  | "renamed"
+  | "copied"
+  | "untracked"
+  | "conflicted"
+  | "typechange";
+
+export interface GitChangedFileItem {
+  path: string;
+  status: GitFileChangeStatus;
+  previous_path?: string | null;
+  staged: boolean;
+  unstaged: boolean;
+  additions: number;
+  deletions: number;
+}
+
+export interface GitBranchItem {
+  name: string;
+  commit_sha: string;
+  is_current: boolean;
+}
+
+export interface GitCommitItem {
+  sha: string;
+  short_sha: string;
+  author_name: string;
+  authored_at: string;
+  subject: string;
+  refs: string[];
+  is_guardian_commit: boolean;
+  files_changed: number;
+  insertions: number;
+  deletions: number;
+  files: GitChangedFileItem[];
+}
+
+export interface ProjectGitOverviewResponse {
+  project_id: string;
+  is_git_repo: boolean;
+  branch: string | null;
+  head_commit: string | null;
+  is_dirty: boolean;
+  changed_files: GitChangedFileItem[];
+  commits: GitCommitItem[];
+  branches: GitBranchItem[];
+  tags: string[];
+  guardian_versions: VersionRecordSummary[];
+}
+
+export interface GitDiffResponse {
+  target: string;
+  file_path: string | null;
+  diff_text: string;
+  truncated: boolean;
 }

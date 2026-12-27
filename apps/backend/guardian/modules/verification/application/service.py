@@ -13,7 +13,11 @@ from sqlalchemy.orm import Session
 
 from guardian.core.config import GuardianSettings
 from guardian.core.exceptions import NotFoundError
-from guardian.core.resource_limits import read_host_resource_budget
+from guardian.core.resource_limits import (
+    can_autostart_docker_lightweight,
+    check_disk_space_for_docker,
+    read_host_resource_budget,
+)
 from guardian.infrastructure.database.models import AuditEvent, VerificationRunRecord
 from guardian.modules.projects.application.schemas import (
     SandboxNetworkMode,
@@ -25,6 +29,7 @@ from guardian.modules.sandbox.infrastructure.backends import (
     DockerCliSandboxBackend,
     SandboxBackend,
     SandboxExecutionResult,
+    ensure_docker_daemon_running,
     ensure_docker_internal_network,
     inspect_docker_environment,
 )
@@ -43,8 +48,104 @@ from guardian.modules.verification.infrastructure.repository import Verification
 
 _PASSED_RE = re.compile(r"(\d+)\s+passed\b", re.IGNORECASE)
 _FAILED_RE = re.compile(r"(\d+)\s+failed\b", re.IGNORECASE)
-_SKIPPED_RE = re.compile(r"(\d+)\s+skipped\b", re.IGNORECASE)
-_TEST_RUNNER_TOKENS = ("pytest", "unittest", "vitest", "jest", "npm test")
+_SKIPPED_RE = re.compile(r"(\d+)\s+(?:skipped|ignored)\b", re.IGNORECASE)
+_CARGO_RESULT_RE = re.compile(
+    r"test result:\s+\w+\.\s+(\d+)\s+passed;\s+(\d+)\s+failed;\s+(\d+)\s+ignored",
+    re.IGNORECASE,
+)
+_JEST_TESTS_RE = re.compile(
+    r"Tests:\s+(?:(\d+)\s+failed,\s+)?(?:(\d+)\s+skipped,\s+)?(\d+)\s+passed",
+    re.IGNORECASE,
+)
+_JUNIT_RE = re.compile(
+    r"Tests run:\s+(\d+),\s+Failures:\s+(\d+),\s+Errors:\s+(\d+),\s+Skipped:\s+(\d+)",
+    re.IGNORECASE,
+)
+_DOTNET_RE = re.compile(
+    r"Failed:\s+(\d+),\s+Passed:\s+(\d+),\s+Skipped:\s+(\d+)",
+    re.IGNORECASE,
+)
+_GO_PASS_LINE_RE = re.compile(r"^---\s+PASS:", re.MULTILINE)
+_GO_FAIL_LINE_RE = re.compile(r"^---\s+FAIL:", re.MULTILINE)
+_GO_SKIP_LINE_RE = re.compile(r"^---\s+SKIP:", re.MULTILINE)
+_GO_PKG_OK_RE = re.compile(r"^ok\s+\S+", re.MULTILINE)
+
+_TEST_RUNNER_TOKENS = (
+    "pytest",
+    "unittest",
+    "vitest",
+    "jest",
+    "npm test",
+    "npm run test",
+    "cargo test",
+    "go test",
+    "dotnet test",
+    "mvn test",
+    "gradle test",
+    "gradlew test",
+    "playwright",
+    "mocha",
+)
+
+_SYNTAX_ONLY_TOKENS = (
+    "compileall",
+    "py_compile",
+    "node --check",
+    "tsc --noemit",
+)
+
+
+def _is_syntax_only_command(command: str) -> bool:
+    """Return True for pure syntax/type checks that do not require project runtime wheels."""
+    lowered = command.lower()
+    return any(tok in lowered for tok in _SYNTAX_ONLY_TOKENS)
+
+
+def _parse_test_counts(command: str, combined: str) -> tuple[int, int, int]:
+    """Parse pass/fail/skip counts across Python, JS/TS, Rust, Go, Java, and .NET runners."""
+    cargo_matches = _CARGO_RESULT_RE.findall(combined)
+    if cargo_matches:
+        passed = sum(int(m[0]) for m in cargo_matches)
+        failed = sum(int(m[1]) for m in cargo_matches)
+        skipped = sum(int(m[2]) for m in cargo_matches)
+        return passed, failed, skipped
+
+    junit_matches = _JUNIT_RE.findall(combined)
+    if junit_matches:
+        total = sum(int(m[0]) for m in junit_matches)
+        failed = sum(int(m[1]) + int(m[2]) for m in junit_matches)
+        skipped = sum(int(m[3]) for m in junit_matches)
+        return max(0, total - failed - skipped), failed, skipped
+
+    dotnet_match = _DOTNET_RE.search(combined)
+    if dotnet_match:
+        return int(dotnet_match.group(2)), int(dotnet_match.group(1)), int(dotnet_match.group(3))
+
+    jest_match = _JEST_TESTS_RE.search(combined)
+    if jest_match:
+        failed = int(jest_match.group(1) or 0)
+        skipped = int(jest_match.group(2) or 0)
+        passed = int(jest_match.group(3))
+        return passed, failed, skipped
+
+    if "go test" in command.lower():
+        go_pass = len(_GO_PASS_LINE_RE.findall(combined))
+        go_fail = len(_GO_FAIL_LINE_RE.findall(combined))
+        go_skip = len(_GO_SKIP_LINE_RE.findall(combined))
+        if go_pass or go_fail or go_skip:
+            return go_pass, go_fail, go_skip
+        pkg_ok = len(_GO_PKG_OK_RE.findall(combined))
+        if pkg_ok > 0:
+            return pkg_ok, 0, 0
+
+    passed_match = _PASSED_RE.search(combined)
+    failed_match = _FAILED_RE.search(combined)
+    skipped_match = _SKIPPED_RE.search(combined)
+    return (
+        int(passed_match.group(1)) if passed_match else 0,
+        int(failed_match.group(1)) if failed_match else 0,
+        int(skipped_match.group(1)) if skipped_match else 0,
+    )
 
 
 def evaluate_verification_outcome(
@@ -58,13 +159,7 @@ def evaluate_verification_outcome(
 ) -> tuple[VerificationStatus, int, int, list[SkippedTestRecord]]:
     """Evaluate raw execution result without ever passing incomplete or timed-out runs."""
     combined = f"{stdout}\n{stderr}"
-    passed_match = _PASSED_RE.search(combined)
-    failed_match = _FAILED_RE.search(combined)
-    skipped_match = _SKIPPED_RE.search(combined)
-
-    passed_count = int(passed_match.group(1)) if passed_match else 0
-    failed_count = int(failed_match.group(1)) if failed_match else 0
-    skipped_count = int(skipped_match.group(1)) if skipped_match else 0
+    passed_count, failed_count, skipped_count = _parse_test_counts(command, combined)
 
     skipped_tests: list[SkippedTestRecord] = []
     if skipped_count > 0:
@@ -154,15 +249,65 @@ class VerificationService:
             record_build=False,
         )
         docker_status = inspect_docker_environment()
+        if self._settings.sandbox_backend != "docker":
+            mode_note = (
+                "Static-only mode active (zero project code executed on host)."
+                if self._settings.sandbox_backend == "static_only"
+                else "Local worktree mode active (Docker not required; Windows Job Object capped)."
+            )
+            return SandboxPrepareResponse(
+                cache=cache_info,
+                docker_status=docker_status,
+                image_built_on_daemon=False,
+                network_prepared=False,
+                build_log_excerpt=mode_note,
+            )
+
+        disk_ok, _free_gb, disk_msg = check_disk_space_for_docker(
+            self._settings.resolved_data_dir(),
+            min_free_gb=self._settings.min_docker_free_disk_gb,
+            warn_free_gb=self._settings.warn_free_disk_gb,
+        )
+        if not disk_ok:
+            return SandboxPrepareResponse(
+                cache=cache_info,
+                docker_status=docker_status,
+                image_built_on_daemon=False,
+                network_prepared=False,
+                build_log_excerpt=disk_msg or "Insufficient disk space for Docker build.",
+            )
+
+        deferred_reason: str | None = None
+        if (
+            not docker_status.daemon_running
+            and self._settings.auto_start_docker
+            and self._settings.app_env != "test"
+        ):
+            budget = read_host_resource_budget(
+                disk_path=self._settings.resolved_data_dir(),
+                warn_free_disk_gb=self._settings.warn_free_disk_gb,
+            )
+            can_start, deferred_reason = can_autostart_docker_lightweight(budget)
+            if can_start:
+                docker_status = ensure_docker_daemon_running(
+                    timeout_sec=15.0,
+                    wait_ready=True,
+                    poll_interval_sec=3.0,
+                    cooldown_sec=self._settings.docker_autostart_cooldown_sec,
+                )
         if not docker_status.daemon_running or not docker_status.docker_binary_path:
             return SandboxPrepareResponse(
                 cache=cache_info,
                 docker_status=docker_status,
                 image_built_on_daemon=False,
                 network_prepared=False,
-                build_log_excerpt=docker_status.daemon_error
-                or docker_status.remediation_hint
-                or "Docker daemon unavailable.",
+                build_log_excerpt=(f"{disk_msg}\n" if disk_msg else "")
+                + (
+                    deferred_reason
+                    or docker_status.daemon_error
+                    or docker_status.remediation_hint
+                    or "Docker daemon unavailable (on-demand mode)."
+                ),
             )
 
         network_prepared = docker_status.internal_network_ready
@@ -281,12 +426,24 @@ class VerificationService:
 
     def get_sandbox_cache(self, project_id: str) -> SandboxCacheInfo:
         project = self._projects.get_project(project_id)
-        return self._cache.resolve_cache(
+        cache_info = self._cache.resolve_cache(
             project_id=project.id,
             project_root=Path(project.root_path),
             stack_preset=project.stack_preset,
             record_build=False,
         )
+        if cache_info.cache_hit and self._settings.sandbox_backend == "docker":
+            docker_status = inspect_docker_environment()
+            if (
+                docker_status.daemon_running
+                and docker_status.docker_binary_path
+                and not self._cache.has_docker_image(
+                    docker_bin=docker_status.docker_binary_path,
+                    image_tag=cache_info.image_tag,
+                )
+            ):
+                return cache_info.model_copy(update={"cache_hit": False})
+        return cache_info
 
     def run_verification(
         self,
@@ -310,7 +467,7 @@ class VerificationService:
             project_id=project.id,
             project_root=project_root,
             stack_preset=project.stack_preset,
-            record_build=True,
+            record_build=False,
         )
 
         # Respect laptop battery/RAM protection before launching sandbox jobs.
@@ -342,6 +499,132 @@ class VerificationService:
             )
             return _to_summary(rec)
 
+        effective_image_tag = cache_info.image_tag
+        fallback_note: str | None = None
+        if isinstance(self._backend, DockerCliSandboxBackend):
+            docker_status = inspect_docker_environment()
+            if (
+                docker_status.daemon_running
+                and docker_status.docker_binary_path
+                and not self._cache.has_docker_image(
+                    docker_bin=docker_status.docker_binary_path,
+                    image_tag=cache_info.image_tag,
+                )
+            ):
+                disk_ok, _free_gb, disk_msg = check_disk_space_for_docker(
+                    self._settings.resolved_data_dir(),
+                    min_free_gb=self._settings.min_docker_free_disk_gb,
+                    warn_free_gb=self._settings.warn_free_disk_gb,
+                )
+                if not disk_ok:
+                    rec = self._repo.create_run(
+                        project_id=project.id,
+                        incident_id=payload.incident_id,
+                        command=selected_command,
+                        verification_depth=depth,
+                        sandbox_cache_id=cache_info.cache_id,
+                        network_mode=controls.sandbox.network_mode,
+                        status="failed",
+                        exit_code=None,
+                        passed_count=0,
+                        failed_count=0,
+                        skipped_tests=[],
+                        duration_ms=0,
+                        patch_sha256=None,
+                        stdout_excerpt="",
+                        stderr_excerpt=disk_msg
+                        or "Insufficient disk space to build Docker sandbox image.",
+                        environment={"cache_hit": False, "image_build_failed": True},
+                        correlation_id=correlation_id,
+                    )
+                    return _to_summary(rec)
+
+                built, build_log = self._cache.ensure_docker_image_built(
+                    docker_bin=docker_status.docker_binary_path,
+                    project_root=project_root,
+                    cache_info=cache_info,
+                )
+                if not built:
+                    if _is_syntax_only_command(selected_command):
+                        safe_base = (
+                            re.sub(
+                                r"[^a-zA-Z0-9_.-]+",
+                                "-",
+                                cache_info.base_image,
+                            )
+                            .strip("-")
+                            .lower()
+                        )
+                        base_tag = f"guardian-sandbox/base-{safe_base}:syntax"
+                        base_ok, _base_log = self._cache.ensure_base_docker_image(
+                            docker_bin=docker_status.docker_binary_path,
+                            base_image=cache_info.base_image,
+                            image_tag=base_tag,
+                        )
+                        if base_ok:
+                            effective_image_tag = base_tag
+                            fallback_note = (
+                                "[base-image fallback] Project dependency install failed; "
+                                f"ran syntax check on {cache_info.base_image} without "
+                                "project dependencies.\n"
+                                f"{build_log[-800:]}"
+                            )
+                        else:
+                            rec = self._repo.create_run(
+                                project_id=project.id,
+                                incident_id=payload.incident_id,
+                                command=selected_command,
+                                verification_depth=depth,
+                                sandbox_cache_id=cache_info.cache_id,
+                                network_mode=controls.sandbox.network_mode,
+                                status="failed",
+                                exit_code=None,
+                                passed_count=0,
+                                failed_count=0,
+                                skipped_tests=[],
+                                duration_ms=0,
+                                patch_sha256=None,
+                                stdout_excerpt="",
+                                stderr_excerpt=(
+                                    f"Sandbox image build failed for {cache_info.image_tag}:\n"
+                                    f"{build_log}"
+                                ),
+                                environment={"cache_hit": False, "image_build_failed": True},
+                                correlation_id=correlation_id,
+                            )
+                            return _to_summary(rec)
+                    else:
+                        rec = self._repo.create_run(
+                            project_id=project.id,
+                            incident_id=payload.incident_id,
+                            command=selected_command,
+                            verification_depth=depth,
+                            sandbox_cache_id=cache_info.cache_id,
+                            network_mode=controls.sandbox.network_mode,
+                            status="failed",
+                            exit_code=None,
+                            passed_count=0,
+                            failed_count=0,
+                            skipped_tests=[],
+                            duration_ms=0,
+                            patch_sha256=None,
+                            stdout_excerpt="",
+                            stderr_excerpt=(
+                                f"Sandbox image build failed for {cache_info.image_tag}:\n"
+                                f"{build_log}"
+                            ),
+                            environment={"cache_hit": False, "image_build_failed": True},
+                            correlation_id=correlation_id,
+                        )
+                        return _to_summary(rec)
+                else:
+                    cache_info = self._cache.resolve_cache(
+                        project_id=project.id,
+                        project_root=project_root,
+                        stack_preset=project.stack_preset,
+                        record_build=True,
+                    )
+
         run_id = str(uuid.uuid4())
         staging_base = self._settings.resolved_data_dir() / "sandbox_worktrees"
         worktree = self._worktrees.stage_isolated_copy(
@@ -361,12 +644,20 @@ class VerificationService:
                 worktree_path=worktree.path,
                 argv=argv,
                 env=scrubbed_env,
-                image_tag=cache_info.image_tag,
+                image_tag=effective_image_tag,
                 network_mode=controls.sandbox.network_mode,
                 timeout_sec=timeout_sec,
             )
         finally:
             worktree.cleanup()
+
+        if not isinstance(self._backend, DockerCliSandboxBackend) and not cache_info.cache_hit:
+            self._cache.resolve_cache(
+                project_id=project.id,
+                project_root=project_root,
+                stack_preset=project.stack_preset,
+                record_build=True,
+            )
 
         status, passed_count, failed_count, skipped_tests = evaluate_verification_outcome(
             command=selected_command,
@@ -376,10 +667,16 @@ class VerificationService:
             stderr=exec_result.stderr,
             strict_gate=controls.sandbox.strict_verification_gate,
         )
+        combined_stderr = (
+            f"{fallback_note}\n\n{exec_result.stderr}".strip()
+            if fallback_note
+            else exec_result.stderr
+        )
         env_meta = {
             **exec_result.environment_summary,
             "cache_hit": cache_info.cache_hit,
             "lockfile_hash": cache_info.lockfile_hash[:12],
+            **({"base_image_fallback": True} if fallback_note else {}),
         }
         saved = self._repo.create_run(
             run_id=run_id,
@@ -397,7 +694,7 @@ class VerificationService:
             duration_ms=exec_result.duration_ms,
             patch_sha256=worktree.patch_sha256,
             stdout_excerpt=exec_result.stdout,
-            stderr_excerpt=exec_result.stderr,
+            stderr_excerpt=combined_stderr,
             environment=env_meta,
             correlation_id=correlation_id,
         )

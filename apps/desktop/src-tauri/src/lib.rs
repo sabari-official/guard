@@ -27,12 +27,14 @@ pub fn run() {
             if let Err(err) = manager.start() {
                 log_error("startup", &format!("Sidecar startup failed: {err}"));
             } else {
-                log_info("startup", "Guardian desktop shell initialized.");
+                log_info("startup", "Guard desktop shell initialized.");
             }
-            // Start minimized in background when launched with --minimized (Windows Startup).
-            if std::env::args().any(|arg| arg == "--minimized") {
-                if let Some(window) = app.get_webview_window("main") {
+            // Launch minimized when invoked at login with --minimized; otherwise enforce maximized workspace.
+            if let Some(window) = app.get_webview_window("main") {
+                if std::env::args().any(|arg| arg == "--minimized") {
                     let _ = window.hide();
+                } else {
+                    let _ = window.maximize();
                 }
             }
             Ok(())
@@ -44,9 +46,10 @@ pub fn run() {
             commands::restart_backend_sidecar,
             commands::set_minimize_to_tray,
             commands::set_windows_autostart,
+            commands::pick_project_folder,
         ])
         .build(tauri::generate_context!())
-        .expect("Failed to build Guardian AI Tauri application");
+        .expect("Failed to build Guard Tauri application");
 
     app.run(handle_run_event);
 }

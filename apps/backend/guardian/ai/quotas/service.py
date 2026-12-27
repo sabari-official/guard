@@ -61,6 +61,26 @@ class QuotaService:
             )
         return None
 
+    def has_daily_quota_remaining(
+        self,
+        *,
+        project_id: str,
+        policy: AiPolicyControls,
+    ) -> bool:
+        """Check whether daily free AI quota cap still permits a bounded retry step."""
+        since_day = datetime.now(UTC) - timedelta(hours=24)
+        used_today = int(
+            self._session.scalar(
+                select(func.count(ProviderUsageRecord.id)).where(
+                    ProviderUsageRecord.project_id == project_id,
+                    ProviderUsageRecord.outcome == "succeeded",
+                    ProviderUsageRecord.created_at >= since_day,
+                )
+            )
+            or 0
+        )
+        return used_today < policy.daily_quota_cap
+
     def record_usage(
         self,
         *,

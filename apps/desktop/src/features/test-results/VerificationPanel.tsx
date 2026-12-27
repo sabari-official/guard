@@ -2,6 +2,7 @@ import { type ReactElement, useState } from "react";
 import type {
   DockerEnvironmentStatus,
   ProjectControls,
+  SandboxBackendMode,
   SandboxCacheInfo,
   SandboxPrepareResponse,
   VerificationRunSummary,
@@ -12,7 +13,13 @@ interface VerificationPanelProps {
   dockerStatus: DockerEnvironmentStatus | null;
   sandboxCache: SandboxCacheInfo | null;
   verifications: VerificationRunSummary[];
+  sandboxBackend?: SandboxBackendMode;
+  autoStartDocker?: boolean;
   saving: boolean;
+  onUpdateSandboxMode?: (patch: {
+    sandbox_backend?: SandboxBackendMode;
+    auto_start_docker?: boolean;
+  }) => Promise<void>;
   onRefreshDocker: () => Promise<void>;
   onPrepareSandbox: () => Promise<SandboxPrepareResponse>;
   onRunHarnessSmokeTest: () => Promise<VerificationRunSummary>;
@@ -30,7 +37,10 @@ export function VerificationPanel({
   dockerStatus,
   sandboxCache,
   verifications,
+  sandboxBackend = "docker",
+  autoStartDocker = false,
   saving,
+  onUpdateSandboxMode,
   onRefreshDocker,
   onPrepareSandbox,
   onRunHarnessSmokeTest,
@@ -39,6 +49,9 @@ export function VerificationPanel({
   const allowedCommands = controls.sandbox.allowed_commands;
   const [selectedCommand, setSelectedCommand] = useState<string>(allowedCommands[0] ?? "");
   const [lastPrepare, setLastPrepare] = useState<SandboxPrepareResponse | null>(null);
+  const [errorsOnlyByRun, setErrorsOnlyByRun] = useState<Record<string, boolean>>({});
+  const [collapsedRuns, setCollapsedRuns] = useState<Record<string, boolean>>({});
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const effectiveCommand =
     selectedCommand && allowedCommands.includes(selectedCommand)
       ? selectedCommand
@@ -46,23 +59,69 @@ export function VerificationPanel({
 
   const canRun =
     !controls.modes.monitoring_only && controls.modes.fix_in_sandbox && allowedCommands.length > 0;
+  const dockerReady = dockerStatus ? dockerStatus.ready_for_containers : true;
+  const sandboxReady =
+    canRun && (sandboxBackend === "local_worktree" || (sandboxBackend === "docker" && dockerReady));
+  const headerBadgeText = !canRun
+    ? "Read-Only / Gated"
+    : sandboxBackend === "static_only"
+      ? "Static Only (No Exec)"
+      : sandboxBackend === "local_worktree"
+        ? "Local Worktree Ready"
+        : !dockerReady
+          ? "Docker Stopped"
+          : "Sandbox Ready";
 
   return (
     <div>
       <div className="status-card" aria-label="Cached Sandbox Environment">
         <div className="status-row">
           <div>
-            <h3>Isolated Sandbox &amp; Docker Container Harness</h3>
+            <h3>Isolated Sandbox Verification</h3>
             <p className="subtitle">
-              Single low-priority queue (`max 1`) · Network:{" "}
-              <strong>{controls.sandbox.network_mode}</strong> · Strict Gate:{" "}
-              <strong>{controls.sandbox.strict_verification_gate ? "Enforced" : "Off"}</strong>
+              Network: <strong>{controls.sandbox.network_mode}</strong> · Verification Gate:{" "}
+              <strong>{controls.sandbox.strict_verification_gate ? "Strict" : "Standard"}</strong>
             </p>
           </div>
-          <span className={`badge ${canRun ? "ok" : "warn"}`}>
-            {canRun ? "Sandbox Ready" : "Read-Only / Gated"}
-          </span>
+          <span className={`badge ${sandboxReady ? "ok" : "warn"}`}>{headerBadgeText}</span>
         </div>
+
+        {onUpdateSandboxMode && (
+          <div className="status-row" style={{ flexWrap: "wrap", gap: "0.75rem" }}>
+            <div className="inline-form" style={{ flexWrap: "wrap" }}>
+              <label htmlFor="sandbox-backend-select">
+                <strong>Sandbox Mode:</strong>
+              </label>
+              <select
+                id="sandbox-backend-select"
+                disabled={saving}
+                value={sandboxBackend}
+                onChange={(e) => {
+                  void onUpdateSandboxMode({
+                    sandbox_backend: e.target.value as SandboxBackendMode,
+                  });
+                }}
+              >
+                <option value="local_worktree">
+                  Local Worktree (Zero Docker · Windows Job Object)
+                </option>
+                <option value="docker">Docker Container (Full Isolation)</option>
+                <option value="static_only">Static Only (No Code Execution)</option>
+              </select>
+            </div>
+            <label className="checkbox-pill" style={{ cursor: saving ? "not-allowed" : "pointer" }}>
+              <input
+                type="checkbox"
+                disabled={saving || sandboxBackend !== "docker"}
+                checked={autoStartDocker}
+                onChange={(e) => {
+                  void onUpdateSandboxMode({ auto_start_docker: e.target.checked });
+                }}
+              />
+              <span>Auto-start Docker when needed</span>
+            </label>
+          </div>
+        )}
 
         {dockerStatus && (
           <div className="status-row">
@@ -79,7 +138,11 @@ export function VerificationPanel({
                 Internal Net: {dockerStatus.internal_network_ready ? "Ready" : "Not Created"}
               </span>
               {dockerStatus.remediation_hint && (
-                <div className="subtitle">{dockerStatus.remediation_hint}</div>
+                <div className="subtitle">
+                  {dockerStatus.remediation_hint} (Docker stays on-demand to keep low-end laptops
+                  responsive; optional <code>local_worktree</code> and <code>static_only</code>{" "}
+                  modes run with zero Docker/WSL2 overhead.)
+                </div>
               )}
             </div>
             <div className="inline-form">
@@ -109,13 +172,14 @@ export function VerificationPanel({
         )}
 
         {lastPrepare && (
-          <div className="status-row">
-            <div>
+          <div className="exec-block">
+            <div className="exec-block-head">
               <span className={`badge ${lastPrepare.image_built_on_daemon ? "ok" : "warn"}`}>
                 {lastPrepare.image_built_on_daemon ? "DOCKER IMAGE READY" : "PREPARE INCOMPLETE"}
               </span>
-              <pre>{lastPrepare.build_log_excerpt}</pre>
+              <span className="subtitle mono-num">docker build</span>
             </div>
+            <pre className="exec-block-body">{lastPrepare.build_log_excerpt}</pre>
           </div>
         )}
 
@@ -176,34 +240,81 @@ export function VerificationPanel({
         {verifications.length === 0 ? (
           <p className="subtitle">No sandbox verification runs recorded yet.</p>
         ) : (
-          verifications.map((run) => (
-            <div key={run.id} className="status-row">
-              <div>
-                <div>
-                  <span className={`badge ${statusBadgeClass(run.status)}`}>
-                    {run.status.toUpperCase()}
-                  </span>{" "}
-                  <strong>{run.command}</strong> ({run.verification_depth})
-                </div>
-                <div className="subtitle">
-                  Passed: {String(run.passed_count)} · Failed: {String(run.failed_count)} · Skipped:{" "}
-                  {String(run.skipped_tests.length)} · Duration: {String(run.duration_ms)}ms
+          verifications.map((run) => {
+            const errorsOnly = errorsOnlyByRun[run.id] ?? false;
+            const collapsed = collapsedRuns[run.id] ?? false;
+            const combinedOutput = [run.stdout_excerpt, run.stderr_excerpt]
+              .filter(Boolean)
+              .join("\n");
+            const filteredLines = errorsOnly
+              ? combinedOutput
+                  .split("\n")
+                  .filter((line) => /error|fail|assert|exception|traceback/i.test(line))
+              : combinedOutput.split("\n");
+            return (
+              <div key={run.id} className="exec-block">
+                <div className="exec-block-head">
+                  <div className="inline-form">
+                    <span className={`badge ${statusBadgeClass(run.status)}`}>
+                      {run.status.toUpperCase()}
+                    </span>
+                    <strong className="mono-num">{run.command}</strong>
+                    <span className="subtitle">({run.verification_depth})</span>
+                  </div>
+                  <div className="inline-form">
+                    <span className="subtitle mono-num">
+                      Passed: {String(run.passed_count)} · Failed: {String(run.failed_count)} ·
+                      Skipped: {String(run.skipped_tests.length)} · {String(run.duration_ms)}ms
+                    </span>
+                    {combinedOutput && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setErrorsOnlyByRun((prev) => ({ ...prev, [run.id]: !errorsOnly }));
+                        }}
+                      >
+                        {errorsOnly ? "All Output" : "Errors Only"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(run.command);
+                        setCopiedId(run.id);
+                      }}
+                    >
+                      {copiedId === run.id ? "Copied" : "Copy"}
+                    </button>
+                    {combinedOutput && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCollapsedRuns((prev) => ({ ...prev, [run.id]: !collapsed }));
+                        }}
+                      >
+                        {collapsed ? "Expand" : "Collapse"}
+                      </button>
+                    )}
+                  </div>
                 </div>
                 {run.skipped_tests.length > 0 && (
-                  <div className="subtitle">
-                    Skipped reasons:{" "}
-                    {run.skipped_tests.map((s) => `${s.name} (${s.reason})`).join(", ")}
+                  <div className="status-row">
+                    <span className="subtitle">
+                      Skipped reasons:{" "}
+                      {run.skipped_tests.map((s) => `${s.name} (${s.reason})`).join(", ")}
+                    </span>
                   </div>
                 )}
-                {(run.stdout_excerpt || run.stderr_excerpt) && (
-                  <pre className="subtitle">
-                    {run.stdout_excerpt}
-                    {run.stderr_excerpt ? `\n${run.stderr_excerpt}` : ""}
+                {!collapsed && combinedOutput && (
+                  <pre className="exec-block-body">
+                    {filteredLines.length > 0
+                      ? filteredLines.join("\n")
+                      : "No matching error lines."}
                   </pre>
                 )}
               </div>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
     </div>

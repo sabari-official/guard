@@ -31,7 +31,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       return (
         <main className="app-shell">
           <div className="error-banner" role="alert">
-            <h2>Something went wrong in the Guardian UI</h2>
+            <h2>Something went wrong in the Guard UI</h2>
             <p>{this.state.message}</p>
           </div>
         </main>

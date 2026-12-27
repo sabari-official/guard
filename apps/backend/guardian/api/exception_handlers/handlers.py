@@ -83,7 +83,16 @@ def register_exception_handlers(app: FastAPI) -> None:
             correlation_id=correlation_id,
             details=details,
         )
-        logger.info("Request validation failed with %d error(s)", len(details))
+        summary = "; ".join(
+            f"{item.field}: {item.reason}" if item.field else item.reason for item in details[:5]
+        )
+        logger.info(
+            "Request validation failed with %d error(s) on %s %s: %s",
+            len(details),
+            request.method,
+            request.url.path,
+            redact_text(summary),
+        )
         return _error_json_response(status_code=422, payload=payload)
 
     @app.exception_handler(StarletteHTTPException)

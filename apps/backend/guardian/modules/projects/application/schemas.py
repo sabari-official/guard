@@ -201,6 +201,7 @@ class ProjectDiscoverySummary(BaseModel):
     languages: list[str] = Field(default_factory=list)
     manifests: list[str] = Field(default_factory=list)
     suggested_commands: list[str] = Field(default_factory=list)
+    discovered_ports: list[int] = Field(default_factory=list)
     detected_log_paths: list[str] = Field(default_factory=list)
     has_virtualenv: bool = False
     has_node_modules: bool = False

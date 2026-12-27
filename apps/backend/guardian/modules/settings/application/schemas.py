@@ -6,7 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-ThemeMode = Literal["dark", "high-contrast"]
+ThemeMode = Literal["dark", "daylight", "high-contrast"]
+SandboxBackendMode = Literal["docker", "local_worktree", "static_only"]
 
 
 class AppPreferences(BaseModel):
@@ -22,6 +23,8 @@ class AppPreferences(BaseModel):
     pause_sandbox_on_battery: bool = True
     battery_pause_threshold_pct: int = Field(default=25, ge=5, le=90)
     ai_enabled: bool = False
+    sandbox_backend: SandboxBackendMode = "docker"
+    auto_start_docker: bool = False
 
 
 class AppPreferencesUpdate(BaseModel):
@@ -37,3 +40,5 @@ class AppPreferencesUpdate(BaseModel):
     pause_sandbox_on_battery: bool | None = None
     battery_pause_threshold_pct: int | None = Field(default=None, ge=5, le=90)
     ai_enabled: bool | None = None
+    sandbox_backend: SandboxBackendMode | None = None
+    auto_start_docker: bool | None = None

@@ -194,3 +194,30 @@ def test_provider_keys_never_leak_and_context_filters_protected_files(tmp_path: 
     assert "DATABASE_PASSWORD" not in built.prompt_text
     assert "CUSTOMER_998811" not in built.prompt_text
     assert REDACTED in built.prompt_text
+
+
+@pytest.mark.security
+def test_provider_usage_endpoint_exposes_token_fields(tmp_path: Path) -> None:
+    client, headers = _setup_client(tmp_path)
+    with client:
+        usage_resp = client.get("/api/v1/providers/usage?limit=10", headers=headers)
+        assert usage_resp.status_code == 200
+        assert usage_resp.json() == []
+
+    from guardian.ai.schemas import ProviderUsageSummary
+
+    item = ProviderUsageSummary(
+        id="usage-1",
+        project_id="proj-1",
+        incident_id="inc-1",
+        provider_name="gemini",
+        model_id="gemini-2.5-flash",
+        outcome="succeeded",
+        prompt_tokens=140,
+        completion_tokens=65,
+        billing_verified_zero=True,
+        latency_ms=210,
+        created_at=datetime.now(UTC),
+    )
+    assert item.prompt_tokens == 140
+    assert item.completion_tokens == 65

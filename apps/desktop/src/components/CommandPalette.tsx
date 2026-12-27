@@ -15,6 +15,8 @@ interface CommandPaletteProps {
   onClose: () => void;
 }
 
+const LISTBOX_ID = "guard-palette-listbox";
+
 export function CommandPalette({
   open,
   commands,
@@ -23,6 +25,7 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -41,11 +44,13 @@ export function CommandPalette({
     if (!open) {
       return;
     }
+    restoreFocusRef.current = document.activeElement as HTMLElement | null;
     const timer = window.setTimeout(() => {
       inputRef.current?.focus();
     }, 0);
     return () => {
       window.clearTimeout(timer);
+      restoreFocusRef.current?.focus();
     };
   }, [open]);
 
@@ -75,6 +80,11 @@ export function CommandPalette({
       closePalette();
       return;
     }
+    if (event.key === "Tab") {
+      event.preventDefault();
+      inputRef.current?.focus();
+      return;
+    }
     if (event.key === "ArrowDown") {
       event.preventDefault();
       if (filtered.length > 0) {
@@ -95,6 +105,9 @@ export function CommandPalette({
     }
   };
 
+  const activeOptionId =
+    filtered.length > 0 ? `${LISTBOX_ID}-option-${String(selectedIndex)}` : undefined;
+
   return (
     <div
       className="palette-backdrop"
@@ -109,7 +122,7 @@ export function CommandPalette({
         className="palette-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Guardian Command Palette"
+        aria-label="Guard Command Palette"
         onKeyDown={handleKeyDown}
       >
         <div className="palette-header">
@@ -117,7 +130,12 @@ export function CommandPalette({
             ref={inputRef}
             type="text"
             className="palette-input"
+            role="combobox"
             aria-label="Filter commands"
+            aria-expanded="true"
+            aria-controls={LISTBOX_ID}
+            aria-autocomplete="list"
+            aria-activedescendant={activeOptionId}
             placeholder="Type a command, project, or tab (Esc to close)..."
             value={query}
             onChange={(e) => {
@@ -130,31 +148,46 @@ export function CommandPalette({
           </button>
         </div>
 
-        <ul className="palette-list" role="listbox" aria-label="Matching commands">
+        <ul className="palette-list" id={LISTBOX_ID} role="listbox" aria-label="Matching commands">
           {filtered.length === 0 ? (
-            <li className="palette-empty">No commands match "{query}".</li>
+            <li className="palette-empty">No commands match &quot;{query}&quot;.</li>
           ) : (
             filtered.map((cmd, idx) => (
-              <li key={cmd.id} role="option" aria-selected={idx === selectedIndex}>
-                <button
-                  type="button"
-                  className={`palette-item ${idx === selectedIndex ? "selected" : ""}`}
-                  onMouseEnter={() => {
-                    setSelectedIndex(idx);
-                  }}
-                  onClick={() => {
-                    runSelected(idx);
-                  }}
-                >
-                  <span>
-                    <span className="badge">{cmd.category}</span> {cmd.label}
-                  </span>
-                  {cmd.shortcut && <kbd className="kbd-hint">{cmd.shortcut}</kbd>}
-                </button>
+              <li
+                key={cmd.id}
+                id={`${LISTBOX_ID}-option-${String(idx)}`}
+                role="option"
+                aria-selected={idx === selectedIndex}
+                className={`palette-item ${idx === selectedIndex ? "selected" : ""}`}
+                onMouseEnter={() => {
+                  setSelectedIndex(idx);
+                }}
+                onClick={() => {
+                  runSelected(idx);
+                }}
+              >
+                <span>
+                  <span className="palette-category">{cmd.category}</span>
+                  {cmd.label}
+                </span>
+                {cmd.shortcut && <kbd className="kbd-hint">{cmd.shortcut}</kbd>}
               </li>
             ))
           )}
         </ul>
+
+        <div className="palette-footer">
+          <span>
+            <kbd className="kbd-hint">↑</kbd>
+            <kbd className="kbd-hint">↓</kbd> move
+          </span>
+          <span>
+            <kbd className="kbd-hint">Enter</kbd> run
+          </span>
+          <span>
+            <kbd className="kbd-hint">Esc</kbd> close
+          </span>
+        </div>
       </div>
     </div>
   );

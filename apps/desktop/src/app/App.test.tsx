@@ -130,7 +130,7 @@ describe("App", () => {
         new Response(
           JSON.stringify({
             status: "ok",
-            service: "Guardian AI",
+            service: "Guard",
             version: "0.1.0",
             environment: "test",
             timestamp: "2026-12-12T00:00:00Z",
@@ -143,12 +143,13 @@ describe("App", () => {
     );
 
     render(<App />);
-    expect(await screen.findByText("OK")).toBeInTheDocument();
-    expect(screen.getByText(/AI-free mode/i)).toBeInTheDocument();
-    expect(screen.getByText(/₹0 policy enforced/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Live · OK/)).toBeInTheDocument();
+    expect(screen.getByText("AI: Off")).toBeInTheDocument();
+    expect(screen.getByText("Free Tier Only")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Maximize window" })).not.toBeInTheDocument();
   });
 
-  it("renders Common Dashboard, opens Per-Project Dashboard, and updates checkboxes", async () => {
+  it("renders Guard Dashboard views, opens Project Workspace, and updates controls", async () => {
     (window as unknown as Record<string, unknown>)["__TAURI_INTERNALS__"] = {
       invoke: vi.fn((cmd: string) => {
         if (cmd === "get_backend_connection") {
@@ -193,9 +194,9 @@ describe("App", () => {
           new Response(
             JSON.stringify({
               status: "ok",
-              service: "Guardian AI",
+              service: "Guard",
               version: "0.1.0",
-              environment: "development",
+              environment: "test",
               timestamp: "2026-12-12T00:00:00Z",
               ai_enabled: currentPrefs.ai_enabled,
               paid_providers_allowed: false,
@@ -489,17 +490,34 @@ describe("App", () => {
       }
 
       if (url.endsWith("/api/v1/projects/proj-1/controls") && init?.method === "PATCH") {
-        monitoringOnly = false;
-        fixInSandbox = true;
+        let patchedPolicy = SAMPLE_CONTROLS.ai_policy;
+        if (typeof init.body === "string") {
+          const parsed = JSON.parse(init.body) as {
+            modes?: Partial<typeof SAMPLE_CONTROLS.modes>;
+            ai_policy?: typeof SAMPLE_CONTROLS.ai_policy;
+          };
+          if (parsed.modes) {
+            if (typeof parsed.modes.monitoring_only === "boolean") {
+              monitoringOnly = parsed.modes.monitoring_only;
+            }
+            if (typeof parsed.modes.fix_in_sandbox === "boolean") {
+              fixInSandbox = parsed.modes.fix_in_sandbox;
+            }
+          }
+          if (parsed.ai_policy) {
+            patchedPolicy = { ...SAMPLE_CONTROLS.ai_policy, ...parsed.ai_policy };
+          }
+        }
         return Promise.resolve(
           new Response(
             JSON.stringify({
               ...SAMPLE_CONTROLS,
               modes: {
                 ...SAMPLE_CONTROLS.modes,
-                monitoring_only: false,
-                fix_in_sandbox: true,
+                monitoring_only: monitoringOnly,
+                fix_in_sandbox: fixInSandbox,
               },
+              ai_policy: patchedPolicy,
             }),
             { status: 200, headers: { "Content-Type": "application/json" } },
           ),
@@ -524,6 +542,29 @@ describe("App", () => {
                 },
               ],
             }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+
+      if (url.includes("/api/v1/providers/usage")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([
+              {
+                id: "usage-1",
+                project_id: "proj-1",
+                incident_id: "inc-1",
+                provider_name: "gemini",
+                model_id: "gemini-3.5-flash-lite",
+                outcome: "succeeded",
+                prompt_tokens: 240,
+                completion_tokens: 110,
+                billing_verified_zero: true,
+                latency_ms: 19,
+                created_at: "2026-12-12T00:05:00Z",
+              },
+            ]),
             { status: 200, headers: { "Content-Type": "application/json" } },
           ),
         );
@@ -909,23 +950,44 @@ describe("App", () => {
     vi.stubGlobal("fetch", mockFetch);
 
     render(<App />);
-    expect(await screen.findByText(/PID 4321 on 127\.0\.0\.1:9123/)).toBeInTheDocument();
-    expect(
-      screen.getByText(/Free-Only AI Providers \(Windows Credential Manager\)/),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/Active Incidents Queue \(1\)/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Open Dashboard" })).toBeInTheDocument();
-    expect(screen.getByText("Common Operational Analytics & Knowledge")).toBeInTheDocument();
-    expect(screen.getByText(/Security & Audit Activity Feed \(1\)/)).toBeInTheDocument();
+    expect(await screen.findByText(/127\.0\.0\.1:9123/)).toBeInTheDocument();
+    expect(screen.getByText(/Workspaces \(1\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Click to upload a project folder/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Enter path manually" }));
+    expect(screen.getByLabelText("Project folder path")).toBeInTheDocument();
+    expect(screen.getByText(/Incidents \(1\)/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open Workspace" })).toBeInTheDocument();
 
-    // Verify custom frameless Window Titlebar and Developer Status Footer
+    // Verify custom frameless Window Titlebar (always maximized: no Maximize/Restore control) and Footer
     expect(screen.getByRole("button", { name: "Minimize window" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Maximize window" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Maximize window" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Close window" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Guardian status bar")).toHaveTextContent("Engine Nominal");
+    expect(screen.getByLabelText("Guard status bar")).toHaveTextContent("Engine Nominal");
     expect(screen.getByText(/Docker v29\.9\.3/)).toBeInTheDocument();
 
-    // Toggle Free AI Engine live & run Model Harness ping
+    // Verify telemetry progress meters on Dashboard & zero-flash Refresh
+    expect(screen.getByRole("progressbar", { name: "CPU Load" })).toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: "Memory Usage" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(screen.getByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Open Workspace" })).toBeInTheDocument();
+
+    // Navigate to Patch Queue view & inspect Quick Inspector Drawer
+    fireEvent.click(screen.getByRole("button", { name: /Patch Queue/i }));
+    expect(await screen.findByRole("heading", { name: "Patch Queue" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Global Pending Approvals Airlock")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Quick Inspector" }));
+    expect(await screen.findByLabelText("Live Inspector Drawer")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close inspector drawer" }));
+    expect(screen.queryByLabelText("Live Inspector Drawer")).not.toBeInTheDocument();
+
+    // Navigate to AI & Quotas view: verify live token usage counters, sliders & Model Harness test
+    fireEvent.click(screen.getByRole("button", { name: /AI & Quotas/i }));
+    expect(await screen.findByText("AI Models & Token Quotas")).toBeInTheDocument();
+    expect(screen.getByText("350")).toBeInTheDocument();
+    expect(screen.getByText(/In: 240 · Out: 110/i)).toBeInTheDocument();
+    expect(screen.getByText(/Recent Token Usage \(1\)/)).toBeInTheDocument();
+    expect(await screen.findByLabelText("Daily Request Cap")).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("Enable Free AI Engine"));
     await waitFor(() => {
       expect(screen.getByText("AI Engine Active")).toBeInTheDocument();
@@ -933,17 +995,30 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: "Test Model" }));
     expect(await screen.findByText(/GEMINI HARNESS: CONNECTED/i)).toBeInTheDocument();
 
-    // Verify custom telemetry progress meters & collapsible navigation rail
-    expect(screen.getByRole("progressbar", { name: "Host CPU load" })).toBeInTheDocument();
-    expect(screen.getByRole("progressbar", { name: "Host RAM usage" })).toBeInTheDocument();
+    // Navigate to Activity & Settings views independently
+    fireEvent.click(screen.getByRole("button", { name: /^Activity$/i }));
+    expect(await screen.findByText("Insights & Knowledge")).toBeInTheDocument();
+    expect(screen.getByText(/Recent Activity \(1\)/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Settings$/i }));
+    expect(await screen.findByText("Desktop Preferences")).toBeInTheDocument();
+
+    // Return to Dashboard & test collapsible navigation rail
+    fireEvent.click(screen.getByRole("button", { name: /^Dashboard/i }));
+    expect(await screen.findByText(/Workspaces \(1\)/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Collapse navigation rail" }));
     expect(screen.getByRole("button", { name: "Expand navigation rail" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Expand navigation rail" }));
 
-    fireEvent.click(screen.getByRole("button", { name: "Open Dashboard" }));
-    expect(await screen.findByText("Read-Only Discovery")).toBeInTheDocument();
+    // Open Project Workspace
+    fireEvent.click(screen.getByRole("button", { name: "Open Workspace" }));
+    expect(await screen.findByRole("button", { name: "Back to Dashboard" })).toBeInTheDocument();
+    expect(screen.getByText("Project Scan")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: /Incidents & Evidence \(1\)/ }));
+    expect(await screen.findByLabelText("Execution Flight Recorder")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /04 \/\/ SANDBOX/ }));
+    expect(await screen.findByText(/04 \/\/ Isolated Docker Verification/)).toBeInTheDocument();
     expect(await screen.findByText("OBSERVED FACT (AI-FREE)")).toBeInTheDocument();
     expect(screen.getByText(/Local port failed to bind\./)).toBeInTheDocument();
     expect(screen.getByText(/DERIVED HYPOTHESIS \(DETERMINISTIC\)/)).toBeInTheDocument();
@@ -951,9 +1026,7 @@ describe("App", () => {
     expect(screen.getByText(/ERROR token=\[REDACTED\]/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: /Sandbox & Verification \(1\)/ }));
-    expect(
-      await screen.findByText(/Isolated Sandbox & Docker Container Harness/),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/Isolated Sandbox Verification/)).toBeInTheDocument();
     expect(screen.getByText(/Connected \(v29\.9\.3\)/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Prepare Docker Image" }));
     expect(await screen.findByText("DOCKER IMAGE READY")).toBeInTheDocument();
@@ -963,17 +1036,19 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("tab", { name: /Repairs & Recovery \(1\)/ }));
     expect(await screen.findByText(/Approve Hash & Apply Locally/)).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Candidate patch diff" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Side-by-Side" }));
+    expect(screen.getByRole("region", { name: "Candidate patch diff" })).toHaveClass("diff-split");
     expect(screen.getByText(/Never \(Local Only\)/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("tab", { name: "IDE & MCP" }));
-    expect(await screen.findByText(/1-Click IDE Config:/)).toBeInTheDocument();
-    expect(await screen.findByText(/\.vscode\/mcp\.json/)).toBeInTheDocument();
+    // IDE & MCP is managed in the top-level Common hub, not per project workspace tab.
+    expect(screen.queryByRole("tab", { name: "IDE & MCP" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: "Knowledge & Analytics" }));
     expect(await screen.findByText(/Project Analytics · demo-app/)).toBeInTheDocument();
     expect(screen.getByText(/Stop stale dev process holding port 8000/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: "Project Controls" }));
+    expect(screen.getByLabelText("Operational Mode Presets")).toBeInTheDocument();
     expect(screen.getByLabelText("Full AI Autopilot (Rule-Bound)")).toBeInTheDocument();
     expect(screen.getByText("Hybrid Rules & Free AI Policy")).toBeInTheDocument();
     expect(screen.getByLabelText(/Run deterministic signature rules first/i)).toBeChecked();
@@ -987,18 +1062,26 @@ describe("App", () => {
     fireEvent.keyDown(window, { key: "4", altKey: true });
     expect(await screen.findByText(/Approve Hash & Apply Locally/)).toBeInTheDocument();
 
-    // Verify Ctrl+K Command Palette opens, filters, and switches to High-Contrast theme.
+    // Verify Ctrl+K Command Palette switches to Daylight Blueprint, then High-Contrast WCAG AAA.
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const paletteInputDaylight = await screen.findByLabelText("Filter commands");
+    fireEvent.change(paletteInputDaylight, { target: { value: "Daylight" } });
+    fireEvent.click(await screen.findByRole("option", { name: /Switch to Daylight Blueprint/i }));
+    await waitFor(() => {
+      expect(document.documentElement.dataset["theme"]).toBe("daylight");
+    });
+
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     const paletteInput = await screen.findByLabelText("Filter commands");
     fireEvent.change(paletteInput, { target: { value: "High-Contrast" } });
-    fireEvent.click(await screen.findByRole("button", { name: /Switch to High-Contrast Theme/i }));
+    fireEvent.click(await screen.findByRole("option", { name: /Switch to High-Contrast Theme/i }));
     await waitFor(() => {
       expect(document.documentElement.dataset["theme"]).toBe("high-contrast");
     });
 
-    // Verify Alt+0 navigates back to Common Dashboard and Alt+M enables Reduced Motion + toast feedback.
+    // Verify Alt+0 navigates back to Dashboard and Alt+M enables Reduced Motion + toast feedback.
     fireEvent.keyDown(window, { key: "0", altKey: true });
-    expect(await screen.findByText("Global Preferences")).toBeInTheDocument();
+    expect(await screen.findByText(/Workspaces \(1\)/)).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "m", altKey: true });
     await waitFor(() => {
       expect(document.documentElement.dataset["reducedMotion"]).toBe("true");
@@ -1008,7 +1091,7 @@ describe("App", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
-  });
+  }, 15_000);
 
   it("shows accessible error alert when backend is unreachable", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Connection refused")));

@@ -83,3 +83,31 @@ export async function startWindowDragging(): Promise<void> {
   }
   await getCurrentWindow().startDragging();
 }
+
+export async function pickProjectFolder(): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return invoke<string | null>("pick_project_folder");
+}
+
+export async function subscribeWindowMaximized(
+  onChanged: (maximized: boolean) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  const internals = (window as unknown as Record<string, unknown>)["__TAURI_INTERNALS__"];
+  if (typeof internals !== "object" || internals === null || !("metadata" in internals)) {
+    return () => {};
+  }
+  try {
+    const win = getCurrentWindow();
+    onChanged(await win.isMaximized());
+    return await win.onResized(() => {
+      void win.isMaximized().then(onChanged);
+    });
+  } catch {
+    return () => {};
+  }
+}
