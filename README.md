@@ -323,7 +323,7 @@ tests/              # E2E, golden-corpus security, compatibility & performance t
 
 ## Project Status
 
-Phases **0 through 11** (`GUA-001`–`GUA-031`) of the solo-local baseline are implemented, along with rule-bound AI autopilot, the interactive `guard` shell, Git history/diff views, trace waterfalls, and live-port MCP config emission. See [CHANGELOG.md](CHANGELOG.md) for the full history.
+Phases **0 through 11** (`GUA-001`–`GUA-031`) of the solo-local baseline are implemented, along with rule-bound AI autopilot, the interactive `guard` shell, Git history/diff views, trace waterfalls, and live-port MCP config emission.
 
 ---
 
@@ -331,6 +331,6 @@ Phases **0 through 11** (`GUA-001`–`GUA-031`) of the solo-local baseline are i
 
 Built for solo developers who want local control, clean Git history, and proof before patches.
 
-[Security](SECURITY.md) · [CLI Reference](apps/guardian-cli/CLI_REFERENCE.md) · [MCP Server](apps/mcp-server/README.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)
+[Security](SECURITY.md) · [CLI Reference](apps/guardian-cli/CLI_REFERENCE.md) · [MCP Server](apps/mcp-server/README.md) · [MIT License](LICENSE)
 
 </div>
