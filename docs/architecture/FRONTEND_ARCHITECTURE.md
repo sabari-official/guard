@@ -6,7 +6,7 @@ Tauri 2 (Desktop Window + Windows System Tray) + React + TypeScript + Vite (`app
 
 ## Visual System
 
-The interface follows "The Watch Ledger" (see repository `DESIGN.md`): warm graphite surfaces, hairline rules, and a single vermilion signal reserved for human-authority actions. Type is Newsreader (display), IBM Plex Sans (UI), and IBM Plex Mono (data). Three themes ship from one token set in `apps/desktop/src/styles/global.css`: Ledger dark (default), Daylight, and a WCAG AAA high-contrast mode. `docs/architecture/DESIGN.md` ("Machined Airlock") is retained as historical context only.
+The interface follows "The Watch Ledger" (see repository `DESIGN.md`): pitch-black dark surfaces (`Void`), hairline rules, and modern sans/mono typography. Three themes ship from one token set in `apps/desktop/src/styles/global.css`: Void (default dark), Daylight (light), and a WCAG AAA high-contrast mode.
 
 `DashboardPage` owns the shell: titlebar, navigation rail, command palette, inspector drawer, status dock, and the five workbench modes (`dashboard`, `approvals`, `ai`, `activity`, `settings`). `ProjectDashboardPage` owns the per-project workspace header, summary strip, and tab panels.
 

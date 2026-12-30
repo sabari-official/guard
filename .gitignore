@@ -47,9 +47,7 @@ apps/desktop/src-tauri/binaries/*
 *.sqlite3
 logs/
 *.log
-artifacts/test-reports/
-artifacts/benchmarks/
-artifacts/diagnostics/
+artifacts/
 .guardian/
 
 # OS & Editor
