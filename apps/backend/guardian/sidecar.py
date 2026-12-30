@@ -15,9 +15,16 @@ from guardian.infrastructure.database.migrations import run_migrations_upgrade
 
 
 def _bind_loopback_socket(host: str, port: int) -> tuple[socket.socket, int]:
+    """Bind requested loopback port, falling back to an ephemeral port if occupied."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind((host, port))
+    try:
+        sock.bind((host, port))
+    except OSError:
+        if port == 0:
+            sock.close()
+            raise
+        sock.bind((host, 0))
     sock.listen(128)
     bound_port = int(sock.getsockname()[1])
     return sock, bound_port
@@ -27,6 +34,10 @@ def main() -> int:
     """Run SQLite migrations, bind loopback socket, emit readiness JSON, and serve."""
     settings = GuardianSettings()
     run_migrations_upgrade(settings.resolved_database_url())
+
+    sock, bound_port = _bind_loopback_socket(settings.host, settings.port)
+    if settings.port != bound_port:
+        settings = settings.model_copy(update={"port": bound_port})
 
     server_holder: dict[str, uvicorn.Server] = {}
 
@@ -41,7 +52,6 @@ def main() -> int:
         on_shutdown_requested=_request_shutdown,
     )
 
-    sock, bound_port = _bind_loopback_socket(settings.host, settings.port)
     config = uvicorn.Config(
         app=app,
         host=settings.host,

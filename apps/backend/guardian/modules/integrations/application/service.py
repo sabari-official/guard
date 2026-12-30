@@ -251,18 +251,28 @@ class McpGatewayService:
             total_project_count=len(project_statuses),
         )
 
+    def _resolve_api_base_url(self, live_port: int | None = None) -> str:
+        """Return a concrete loopback URL, never emitting ephemeral port 0."""
+        port = (
+            live_port
+            if (live_port is not None and 1 <= live_port <= 65535)
+            else (self._settings.port if self._settings.port > 0 else 8765)
+        )
+        return f"http://{self._settings.host}:{port}"
+
     def generate_common_ide_config(
         self,
         client_id: IdeClientId,
         *,
         project_id: str | None = None,
+        live_port: int | None = None,
     ) -> CommonIdeConfigResponse:
         """Generate secret-free Common (multi-project) or project-scoped IDE MCP config."""
         info = _IDE_CLIENTS[client_id]
         project_statuses = self._list_project_mcp_statuses()
         opted_in = sum(1 for item in project_statuses if item.mcp_enabled)
 
-        base_url = f"http://{self._settings.host}:{self._settings.port}"
+        base_url = self._resolve_api_base_url(live_port)
         if project_id:
             project = self._projects.get_project(project_id)
             server_entry: dict[str, object] = {
@@ -306,6 +316,8 @@ class McpGatewayService:
         self,
         project_id: str,
         client_id: IdeClientId,
+        *,
+        live_port: int | None = None,
     ) -> IdeConfigSnippetResponse:
         project = self._projects.get_project(project_id)
         controls = self._projects.get_controls(project_id)
@@ -321,7 +333,7 @@ class McpGatewayService:
             "command": sys.executable,
             "args": ["-m", "guardian_mcp.server", "--project-id", project.id],
             "env": {
-                "GUARDIAN_API_BASE_URL": f"http://{self._settings.host}:{self._settings.port}",
+                "GUARDIAN_API_BASE_URL": self._resolve_api_base_url(live_port),
                 "GUARDIAN_PROJECT_ID": project.id,
             },
         }

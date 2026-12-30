@@ -59,6 +59,7 @@ async def get_mcp_gateway_status(
     summary="Generate Common (multi-project) or project-scoped secret-free IDE MCP config",
 )
 async def get_common_ide_config(
+    request: Request,
     client_id: IdeClientId = Query(default="vscode"),  # noqa: B008
     project_id: str | None = Query(default=None),
     session: Session = Depends(get_db_session),  # noqa: B008
@@ -67,6 +68,7 @@ async def get_common_ide_config(
     return McpGatewayService(session, settings=settings).generate_common_ide_config(
         client_id,
         project_id=project_id,
+        live_port=request.url.port,
     )
 
 
@@ -77,6 +79,7 @@ async def get_common_ide_config(
 )
 async def get_ide_config(
     project_id: str,
+    request: Request,
     client_id: IdeClientId = Query(default="vscode"),  # noqa: B008
     session: Session = Depends(get_db_session),  # noqa: B008
     settings: GuardianSettings = Depends(get_settings),  # noqa: B008
@@ -84,6 +87,7 @@ async def get_ide_config(
     return McpGatewayService(session, settings=settings).generate_ide_config(
         project_id,
         client_id,
+        live_port=request.url.port,
     )
 
 

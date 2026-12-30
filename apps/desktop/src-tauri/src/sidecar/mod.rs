@@ -158,7 +158,7 @@ impl SidecarManager {
         cmd.args(&spec.args)
             .current_dir(&spec.working_dir)
             .env("GUARDIAN_HOST", "127.0.0.1")
-            .env("GUARDIAN_PORT", "0")
+            .env("GUARDIAN_PORT", "8765")
             .env("GUARDIAN_REQUIRE_AUTH", "true")
             .env("GUARDIAN_API_AUTH_TOKEN", &token)
             .stdout(Stdio::piped())
