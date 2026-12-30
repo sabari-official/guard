@@ -58,3 +58,19 @@ Desktop.ini
 .vscode/*
 !.vscode/extensions.json
 !.vscode/settings.json
+
+# Internal docs kept locally (not published to GitHub)
+/AGENTS.md
+/PROJECT_CONTEXT.md
+/PRODUCT.md
+/DESIGN.md
+/docs/
+/infrastructure/README.md
+/infrastructure/installers/windows/README.md
+/infrastructure/sandbox/README.md
+/integrations/README.md
+/integrations/ide/README.md
+/integrations/providers/README.md
+/packages/config/README.md
+/packages/contracts/README.md
+/tests/README.md

@@ -231,14 +231,13 @@ packages/
 infrastructure/     # Windows packaging, installer specs, and sandbox configuration
 scripts/            # Setup, dev launch, test runner, backup/restore & packaging scripts
 tests/              # E2E, golden-corpus security, compatibility & performance tests
-docs/               # Product baseline, architecture, security, ADRs & implementation plan
 ```
 
 ---
 
 ## Project Status
 
-Phases **0 through 11** (`GUA-001`–`GUA-031`) of the solo-local baseline are implemented in this repository, along with rule-bound AI autopilot, the interactive `guard` shell, Git history/diff views, trace waterfalls, and live-port MCP config emission. See [CHANGELOG.md](CHANGELOG.md) and [docs/engineering/TASKS.md](docs/engineering/TASKS.md) for the verified task register.
+Phases **0 through 11** (`GUA-001`–`GUA-031`) of the solo-local baseline are implemented in this repository, along with rule-bound AI autopilot, the interactive `guard` shell, Git history/diff views, trace waterfalls, and live-port MCP config emission. See [CHANGELOG.md](CHANGELOG.md) for the release history.
 
 *(This is a solo-developer, local Windows project. Hosted SaaS, team/org accounts, cloud control planes, and autonomous `git push` are intentionally out of scope.)*
 
@@ -246,13 +245,11 @@ Phases **0 through 11** (`GUA-001`–`GUA-031`) of the solo-local baseline are i
 
 ## Documentation
 
-- [Documentation Index](docs/INDEX.md)
-- [Product Baseline](docs/product/PRODUCT_BASELINE.md) · [Product Truth](PRODUCT.md)
-- [Architecture & Codebase Structure](docs/architecture/CODEBASE_STRUCTURE.md) · [Design System](DESIGN.md)
 - [Security & Threat Model](SECURITY.md)
 - [CLI Reference](apps/guardian-cli/CLI_REFERENCE.md)
 - [MCP Server Overview](apps/mcp-server/README.md)
-- [Decision Records](docs/decisions/DECISIONS.md) · [Changelog](CHANGELOG.md)
+- [Contributing](CONTRIBUTING.md)
+- [Changelog](CHANGELOG.md)
 
 ---
 
